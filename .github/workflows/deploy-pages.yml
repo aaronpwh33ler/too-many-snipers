@@ -1,10 +1,10 @@
-name: Deploy map editor to GitHub Pages
+name: Deploy game + map editor to GitHub Pages
 
 on:
   push:
     branches: [main]
     paths:
-      - 'docs/**'
+      - 'public/**'
       - '.github/workflows/deploy-pages.yml'
   workflow_dispatch:
 
@@ -28,8 +28,11 @@ jobs:
       - uses: actions/configure-pages@v5
         with:
           enablement: true
+      # The whole static site: the game at / (VS Bot works fully client-side;
+      # multiplayer needs the Node relay, so it's local-only) and the map
+      # editor at /editor/.
       - uses: actions/upload-pages-artifact@v3
         with:
-          path: docs
+          path: public
       - id: deployment
         uses: actions/deploy-pages@v4

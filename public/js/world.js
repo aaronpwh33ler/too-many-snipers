@@ -11,6 +11,17 @@
 
 import * as THREE from 'three';
 import { mulberry32, makeNoise } from './rng.js';
+import {
+  CATALOG,
+  makePine, makeDeadTree, makeCityTree, makeRock, makeRuin, makeContainer,
+  makeWarehouse, makeSmokestack, makeTank, makeCrates, makePipes, makeBuilding,
+  makeCar, makePlatform, makeOrePile, makeTimberStack, makeShed, makeBarrel,
+  makeHay, makeSpool, makePallet, makeFence, makePlanter, makeBench,
+  makeTuft, makePebble,
+} from './props-catalog.js';
+
+export { CATALOG };
+export const LEVEL_FORMAT = 'tms-level-v1';
 
 export const MAP = {
   halfWidth: 150,   // x extent per side
@@ -36,7 +47,13 @@ const CFG = {
   quarry: { base: -16, amp: 80, pw: 1.7, carve: 3, rough: 0.9, wallNoise: 0.06, waterY: -10, waterColor: 0x36c9be, skyTop: 0xc9a468, skyHorizon: 0xf5d4a2, fogFar: 900 },
 };
 
-export function buildWorld(seed, mapId = 'canyon') {
+// buildWorld(seed, mapId) — stock procedural battlefield (legacy path,
+// rand() call order must never change: multiplayer peers rebuild it from
+// the seed alone).
+// buildWorld(seed, mapId, level) — authored battlefield: terrain still comes
+// from (seed, mapId), but props/spawns come from a tms-level-v1 file (see
+// README §9). Both peers receive the same level JSON, so determinism holds.
+export function buildWorld(seed, mapId = 'canyon', level = null) {
   const cfg = CFG[mapId] || CFG.canyon;
   const rand = mulberry32(seed);
   const { fbm } = makeNoise(rand);
@@ -167,21 +184,15 @@ export function buildWorld(seed, mapId = 'canyon') {
   water.matrixAutoUpdate = false;
   group.add(water); // visual only — sits below every sightline
 
-  // ---------------- Prop builders ----------------
-  const lamb = (col) => new THREE.MeshLambertMaterial({ color: col, flatShading: true });
-  const trunkMat = lamb(0x5a4632);
-  const rockMat = lamb(0x7d7f78);
-  const wallMat = lamb(0x8f8577);
-  const woodMat = lamb(0x9a7444);
-  const darkWood = lamb(0x6e4f2c);
-  const pineColors = [0x39562e, 0x466b35, 0x2f4a28].map((col) => lamb(col));
-
+  // ---------------- Props (builders live in props-catalog.js) ----------------
   // penetrable props (trees) block sightlines but NOT bullets.
   // decor props are visual only — no colliders, no LOS impact (keep them small).
   const _box = new THREE.Box3();
-  function addProp(mesh, x, z, blockRadius, penetrable = false, decor = false) {
+  // rot: authored levels pin the Y rotation; the legacy scatter passes nothing
+  // and keeps consuming rand() here (call order is load-bearing).
+  function addProp(mesh, x, z, blockRadius, penetrable = false, decor = false, rot = null) {
     mesh.position.set(x, getHeight(x, z), z);
-    mesh.rotation.y = rand() * Math.PI * 2;
+    mesh.rotation.y = rot == null ? rand() * Math.PI * 2 : rot;
     mesh.updateMatrix();
     mesh.matrixAutoUpdate = false;
     group.add(mesh);
@@ -207,339 +218,6 @@ export function buildWorld(seed, mapId = 'canyon') {
       circles.push({ x, z, r: blockRadius, top });
     }
   }
-
-  function makePine() {
-    const g = new THREE.Group();
-    const h = 5 + rand() * 5;
-    const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.5, 2.2, 5), trunkMat);
-    trunk.position.y = 1.1;
-    g.add(trunk);
-    const mat = pineColors[(rand() * pineColors.length) | 0];
-    const tiers = 2 + ((rand() * 2) | 0);
-    for (let t = 0; t < tiers; t++) {
-      const frac = t / tiers;
-      const cone = new THREE.Mesh(new THREE.ConeGeometry((2.6 - frac * 1.3) * (0.8 + rand() * 0.4), h * 0.5, 6), mat);
-      cone.position.y = 1.6 + frac * h * 0.55;
-      g.add(cone);
-    }
-    return g;
-  }
-
-  function makeDeadTree() {
-    const g = new THREE.Group();
-    const h = 3.5 + rand() * 2.5;
-    const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.4, h, 5), trunkMat);
-    trunk.position.y = h / 2;
-    trunk.rotation.z = (rand() - 0.5) * 0.25;
-    g.add(trunk);
-    const branch = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.14, h * 0.5, 4), trunkMat);
-    branch.position.set(0.5, h * 0.65, 0);
-    branch.rotation.z = -0.9;
-    g.add(branch);
-    return g;
-  }
-
-  function makeCityTree() {
-    const g = new THREE.Group();
-    const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.28, 2.4, 5), trunkMat);
-    trunk.position.y = 1.2;
-    g.add(trunk);
-    const blob = new THREE.Mesh(new THREE.IcosahedronGeometry(1.5 + rand() * 0.8, 0), pineColors[(rand() * 3) | 0]);
-    blob.position.y = 3.1;
-    g.add(blob);
-    return g;
-  }
-
-  function makeRock() {
-    const r = 0.9 + rand() * 2.1;
-    const rock = new THREE.Mesh(new THREE.IcosahedronGeometry(r, 0), rockMat);
-    rock.scale.y = 0.55 + rand() * 0.5;
-    rock.position.y = r * 0.12;
-    const g = new THREE.Group();
-    g.add(rock);
-    return { g, r };
-  }
-
-  function makeRuin() {
-    const g = new THREE.Group();
-    const len = 4 + rand() * 5;
-    const h = 1.5 + rand() * 1.1;
-    const wall = new THREE.Mesh(new THREE.BoxGeometry(len, h, 0.6), wallMat);
-    wall.position.y = h / 2;
-    g.add(wall);
-    if (rand() < 0.5) {
-      const len2 = 2.5 + rand() * 3;
-      const h2 = 1.2 + rand() * 1.2;
-      const wall2 = new THREE.Mesh(new THREE.BoxGeometry(0.6, h2, len2), wallMat);
-      wall2.position.set(len / 2 - 0.3, h2 / 2, len2 / 2);
-      g.add(wall2);
-    }
-    return { g, r: len / 2 };
-  }
-
-  // --- industrial ---
-  const containerColors = [0xa63c2e, 0x2e5d8a, 0x4e7042, 0x8a6a2e, 0x77574d].map((col) => lamb(col));
-  function makeContainer() {
-    const g = new THREE.Group();
-    const box = new THREE.Mesh(new THREE.BoxGeometry(6, 2.6, 2.4), containerColors[(rand() * containerColors.length) | 0]);
-    box.position.y = 1.3;
-    g.add(box);
-    if (rand() < 0.35) { // stacked pair
-      const top = new THREE.Mesh(new THREE.BoxGeometry(6, 2.6, 2.4), containerColors[(rand() * containerColors.length) | 0]);
-      top.position.set(rand() * 0.6 - 0.3, 3.9, rand() * 0.4 - 0.2);
-      g.add(top);
-    }
-    return g;
-  }
-
-  function makeWarehouse() {
-    const g = new THREE.Group();
-    const w = 10 + rand() * 6, d = 8 + rand() * 5, h = 5 + rand() * 2.5;
-    const body = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), lamb(0x8d9091));
-    body.position.y = h / 2;
-    g.add(body);
-    const roof = new THREE.Mesh(new THREE.BoxGeometry(w * 0.5, 1.2, d * 0.5), lamb(0x6e7173));
-    roof.position.y = h + 0.6;
-    g.add(roof);
-    return { g, r: Math.max(w, d) / 2 };
-  }
-
-  function makeSmokestack() {
-    const g = new THREE.Group();
-    const h = 16 + rand() * 8;
-    const stack = new THREE.Mesh(new THREE.CylinderGeometry(0.9, 1.4, h, 8), lamb(0x6e4438));
-    stack.position.y = h / 2;
-    g.add(stack);
-    const band = new THREE.Mesh(new THREE.CylinderGeometry(1.05, 1.05, 1, 8), lamb(0x4a2e26));
-    band.position.y = h * 0.85;
-    g.add(band);
-    return g;
-  }
-
-  function makeTank() {
-    const g = new THREE.Group();
-    const r = 2 + rand() * 1.2, h = 3.5 + rand() * 2;
-    const body = new THREE.Mesh(new THREE.CylinderGeometry(r, r, h, 10), lamb(0x9aa2a6));
-    body.position.y = h / 2;
-    g.add(body);
-    const dome = new THREE.Mesh(new THREE.SphereGeometry(r, 10, 6, 0, Math.PI * 2, 0, Math.PI / 2), lamb(0x8a9296));
-    dome.position.y = h;
-    g.add(dome);
-    return { g, r };
-  }
-
-  function makeCrates() {
-    const g = new THREE.Group();
-    const n = 2 + ((rand() * 3) | 0);
-    for (let i = 0; i < n; i++) {
-      const s = 1 + rand() * 0.5;
-      const box = new THREE.Mesh(new THREE.BoxGeometry(s, s, s), rand() < 0.5 ? woodMat : darkWood);
-      box.position.set(rand() * 2 - 1, s / 2 + (i > 2 ? s : 0), rand() * 2 - 1);
-      g.add(box);
-    }
-    return g;
-  }
-
-  function makePipes() {
-    const g = new THREE.Group();
-    for (let i = 0; i < 3; i++) {
-      const pipe = new THREE.Mesh(new THREE.CylinderGeometry(0.4, 0.4, 6, 8), lamb(0x8a5a3c));
-      pipe.rotation.z = Math.PI / 2;
-      pipe.position.set(0, 0.4 + (i === 2 ? 0.7 : 0), i === 2 ? 0 : (i - 0.5) * 0.85);
-      g.add(pipe);
-    }
-    return g;
-  }
-
-  // --- city ---
-  const buildingColors = [0x8d8478, 0x7a8288, 0x9a8d72, 0x6e6a66, 0x8a7d6e].map((col) => lamb(col));
-  function makeBuilding() {
-    const g = new THREE.Group();
-    const w = 6 + rand() * 6, d = 6 + rand() * 6, h = 7 + rand() * 10;
-    const body = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), buildingColors[(rand() * buildingColors.length) | 0]);
-    body.position.y = h / 2;
-    g.add(body);
-    const ac = new THREE.Mesh(new THREE.BoxGeometry(1.6, 1, 1.6), lamb(0x5f6266));
-    ac.position.set((rand() - 0.5) * w * 0.4, h + 0.5, (rand() - 0.5) * d * 0.4);
-    g.add(ac);
-    return { g, r: Math.max(w, d) / 2 };
-  }
-
-  const carColors = [0x9c3d32, 0x3d5e8a, 0x8f9295, 0x3f4245, 0x7d7440].map((col) => lamb(col));
-  function makeCar() {
-    const g = new THREE.Group();
-    const mat = carColors[(rand() * carColors.length) | 0];
-    const body = new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.65, 4.2), mat);
-    body.position.y = 0.65;
-    g.add(body);
-    const cab = new THREE.Mesh(new THREE.BoxGeometry(1.7, 0.55, 2.2), mat);
-    cab.position.set(0, 1.2, 0.1);
-    g.add(cab);
-    return g;
-  }
-
-  // --- quarry ---
-  function makePlatform() {
-    const g = new THREE.Group();
-    const h = 2.2 + rand() * 1.8;
-    const wDeck = 3.5 + rand() * 2;
-    for (const [px, pz] of [[-wDeck / 2 + 0.3, -1.2], [wDeck / 2 - 0.3, -1.2], [-wDeck / 2 + 0.3, 1.2], [wDeck / 2 - 0.3, 1.2]]) {
-      const post = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.14, h, 6), darkWood);
-      post.position.set(px, h / 2, pz);
-      g.add(post);
-    }
-    const deck = new THREE.Mesh(new THREE.BoxGeometry(wDeck, 0.25, 3), woodMat);
-    deck.position.y = h;
-    g.add(deck);
-    const rail = new THREE.Mesh(new THREE.BoxGeometry(wDeck, 0.12, 0.12), darkWood);
-    rail.position.set(0, h + 0.9, -1.45);
-    g.add(rail);
-    return { g, r: wDeck / 2 };
-  }
-
-  function makeOrePile() {
-    const g = new THREE.Group();
-    const r = 1.8 + rand() * 1.6;
-    const pile = new THREE.Mesh(new THREE.ConeGeometry(r, r * 0.9, 7), lamb(0x6b5a44));
-    pile.position.y = r * 0.45;
-    g.add(pile);
-    return { g, r };
-  }
-
-  function makeTimberStack() {
-    const g = new THREE.Group();
-    for (let row = 0; row < 3; row++) {
-      for (let i = 0; i < 3 - row; i++) {
-        const log = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.22, 4.5, 7), woodMat);
-        log.rotation.z = Math.PI / 2;
-        log.position.set(0, 0.25 + row * 0.42, (i - (2 - row) / 2) * 0.5);
-        g.add(log);
-      }
-    }
-    return g;
-  }
-
-  function makeShed() {
-    const g = new THREE.Group();
-    const body = new THREE.Mesh(new THREE.BoxGeometry(3.6, 2.6, 3), darkWood);
-    body.position.y = 1.3;
-    g.add(body);
-    const roof = new THREE.Mesh(new THREE.BoxGeometry(4.2, 0.2, 3.6), woodMat);
-    roof.position.y = 2.8;
-    roof.rotation.z = 0.12;
-    g.add(roof);
-    return g;
-  }
-
-  // --- small detail props (Rec Room-style dressing) ---
-  const barrelColors = [0xc26a2e, 0x3a6ea8, 0x5d6b3a, 0x8a4438].map((col) => lamb(col));
-  function makeBarrel() {
-    const g = new THREE.Group();
-    const b = new THREE.Mesh(new THREE.CylinderGeometry(0.38, 0.38, 0.95, 9), barrelColors[(rand() * barrelColors.length) | 0]);
-    b.position.y = 0.48;
-    g.add(b);
-    const rim = new THREE.Mesh(new THREE.CylinderGeometry(0.4, 0.4, 0.08, 9), lamb(0x3a3d40));
-    rim.position.y = 0.6;
-    g.add(rim);
-    return g;
-  }
-
-  function makeHay() {
-    const g = new THREE.Group();
-    const bale = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.95, 0.95), lamb(0xd9c26a));
-    bale.position.y = 0.48;
-    g.add(bale);
-    const band = new THREE.Mesh(new THREE.BoxGeometry(1.42, 0.14, 0.97), lamb(0x8a6a2e));
-    band.position.y = 0.55;
-    g.add(band);
-    return g;
-  }
-
-  function makeSpool() {
-    const g = new THREE.Group();
-    for (const y of [0.08, 1.0]) {
-      const disc = new THREE.Mesh(new THREE.CylinderGeometry(0.75, 0.75, 0.14, 12), woodMat);
-      disc.position.y = y;
-      g.add(disc);
-    }
-    const core = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.32, 0.9, 9), darkWood);
-    core.position.y = 0.54;
-    g.add(core);
-    return g;
-  }
-
-  function makePallet() {
-    const g = new THREE.Group();
-    const p = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.14, 1.5), woodMat);
-    p.position.y = 0.12;
-    g.add(p);
-    if (rand() < 0.5) {
-      const box = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.8, 0.9), lamb(0xa88a5c));
-      box.position.y = 0.6;
-      g.add(box);
-    }
-    return g;
-  }
-
-  function makeFence() {
-    const g = new THREE.Group();
-    for (const px of [-1.4, 1.4]) {
-      const post = new THREE.Mesh(new THREE.BoxGeometry(0.14, 1.2, 0.14), darkWood);
-      post.position.set(px, 0.6, 0);
-      g.add(post);
-    }
-    for (const py of [0.5, 0.95]) {
-      const rail = new THREE.Mesh(new THREE.BoxGeometry(3.1, 0.12, 0.1), woodMat);
-      rail.position.y = py;
-      g.add(rail);
-    }
-    return g;
-  }
-
-  function makePlanter() {
-    const g = new THREE.Group();
-    const box = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.6, 0.7), lamb(0x8a5a3c));
-    box.position.y = 0.3;
-    g.add(box);
-    const bush = new THREE.Mesh(new THREE.IcosahedronGeometry(0.55, 0), pineColors[(rand() * 3) | 0]);
-    bush.position.y = 0.85;
-    g.add(bush);
-    return g;
-  }
-
-  function makeBench() {
-    const g = new THREE.Group();
-    const seat = new THREE.Mesh(new THREE.BoxGeometry(1.8, 0.12, 0.5), woodMat);
-    seat.position.y = 0.5;
-    g.add(seat);
-    for (const px of [-0.7, 0.7]) {
-      const leg = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.5, 0.5), darkWood);
-      leg.position.set(px, 0.25, 0);
-      g.add(leg);
-    }
-    return g;
-  }
-
-  function makeTuft() {
-    const g = new THREE.Group();
-    const n = 2 + ((rand() * 2) | 0);
-    for (let i = 0; i < n; i++) {
-      const blade = new THREE.Mesh(new THREE.ConeGeometry(0.14, 0.5 + rand() * 0.4, 4), pineColors[(rand() * 3) | 0]);
-      blade.position.set(rand() * 0.5 - 0.25, 0.25, rand() * 0.5 - 0.25);
-      g.add(blade);
-    }
-    return g;
-  }
-
-  function makePebble() {
-    const r = 0.2 + rand() * 0.3;
-    const p = new THREE.Mesh(new THREE.IcosahedronGeometry(r, 0), rockMat);
-    p.scale.y = 0.6;
-    const g = new THREE.Group();
-    g.add(p);
-    return g;
-  }
-
   // ---------------- Scatter per map ----------------
   function scatterSide(sideSign) {
     const pz = () => (rand() * 2 - 1) * (MAP.hideDepth + 15);
@@ -547,74 +225,91 @@ export function buildWorld(seed, mapId = 'canyon') {
     const slopeX = () => sideSign * (16 + rand() * Math.max(8, MAP.hideMinX - 22));
 
     if (mapId === 'foundry') {
-      for (let i = 0; i < 24; i++) addProp(makeContainer(), upperX(), pz(), 3.2);
-      for (let i = 0; i < 5; i++) { const { g, r } = makeWarehouse(); addProp(g, upperX(), pz(), r); }
-      for (let i = 0; i < 4; i++) { const { g, r } = makeTank(); addProp(g, upperX(), pz(), r); }
-      for (let i = 0; i < 2; i++) addProp(makeSmokestack(), upperX(), pz(), 1.5);
-      for (let i = 0; i < 13; i++) addProp(makeCrates(), upperX(), pz(), 1.4);
-      for (let i = 0; i < 7; i++) addProp(makePipes(), upperX(), pz(), 1.2);
-      for (let i = 0; i < 6; i++) addProp(makeDeadTree(), upperX(), pz(), 0.5, true);
-      for (let i = 0; i < 14; i++) addProp(makeBarrel(), upperX(), pz(), 0.5);
-      for (let i = 0; i < 10; i++) addProp(makePallet(), upperX(), pz(), 0.8);
-      for (let i = 0; i < 4; i++) addProp(makeSpool(), upperX(), pz(), 0.8);
-      for (let i = 0; i < 8; i++) addProp(makeFence(), upperX(), pz(), 1.4);
-      for (let i = 0; i < 12; i++) addProp(makeTuft(), upperX(), pz(), 0, false, true);
-      for (let i = 0; i < 6; i++) addProp(makeContainer(), slopeX(), pz(), 3.2);
-      for (let i = 0; i < 7; i++) addProp(makeCrates(), slopeX(), pz(), 1.4);
-      for (let i = 0; i < 5; i++) addProp(makeBarrel(), slopeX(), pz(), 0.5);
-      for (let i = 0; i < 4; i++) addProp(makeDeadTree(), slopeX(), pz(), 0.5, true);
+      for (let i = 0; i < 24; i++) addProp(makeContainer(rand), upperX(), pz(), 3.2);
+      for (let i = 0; i < 5; i++) { const { g, r } = makeWarehouse(rand); addProp(g, upperX(), pz(), r); }
+      for (let i = 0; i < 4; i++) { const { g, r } = makeTank(rand); addProp(g, upperX(), pz(), r); }
+      for (let i = 0; i < 2; i++) addProp(makeSmokestack(rand), upperX(), pz(), 1.5);
+      for (let i = 0; i < 13; i++) addProp(makeCrates(rand), upperX(), pz(), 1.4);
+      for (let i = 0; i < 7; i++) addProp(makePipes(rand), upperX(), pz(), 1.2);
+      for (let i = 0; i < 6; i++) addProp(makeDeadTree(rand), upperX(), pz(), 0.5, true);
+      for (let i = 0; i < 14; i++) addProp(makeBarrel(rand), upperX(), pz(), 0.5);
+      for (let i = 0; i < 10; i++) addProp(makePallet(rand), upperX(), pz(), 0.8);
+      for (let i = 0; i < 4; i++) addProp(makeSpool(rand), upperX(), pz(), 0.8);
+      for (let i = 0; i < 8; i++) addProp(makeFence(rand), upperX(), pz(), 1.4);
+      for (let i = 0; i < 12; i++) addProp(makeTuft(rand), upperX(), pz(), 0, false, true);
+      for (let i = 0; i < 6; i++) addProp(makeContainer(rand), slopeX(), pz(), 3.2);
+      for (let i = 0; i < 7; i++) addProp(makeCrates(rand), slopeX(), pz(), 1.4);
+      for (let i = 0; i < 5; i++) addProp(makeBarrel(rand), slopeX(), pz(), 0.5);
+      for (let i = 0; i < 4; i++) addProp(makeDeadTree(rand), slopeX(), pz(), 0.5, true);
     } else if (mapId === 'rooftops') {
-      for (let i = 0; i < 15; i++) { const { g, r } = makeBuilding(); addProp(g, upperX(), pz(), r); }
-      for (let i = 0; i < 15; i++) addProp(makeCar(), upperX(), pz(), 1.6);
-      for (let i = 0; i < 9; i++) { const { g, r } = makeRuin(); addProp(g, upperX(), pz(), r); }
-      for (let i = 0; i < 16; i++) addProp(makeCityTree(), upperX(), pz(), 0.6, true);
-      for (let i = 0; i < 3; i++) addProp(makeShed(), upperX(), pz(), 1.8);
-      for (let i = 0; i < 9; i++) addProp(makePlanter(), upperX(), pz(), 0.8);
-      for (let i = 0; i < 7; i++) addProp(makeBench(), upperX(), pz(), 0.9);
-      for (let i = 0; i < 8; i++) addProp(makeFence(), upperX(), pz(), 1.4);
-      for (let i = 0; i < 5; i++) addProp(makeBarrel(), upperX(), pz(), 0.5);
-      for (let i = 0; i < 18; i++) addProp(makeTuft(), upperX(), pz(), 0, false, true);
-      for (let i = 0; i < 7; i++) addProp(makeCar(), slopeX(), pz(), 1.6);
-      for (let i = 0; i < 8; i++) addProp(makeCityTree(), slopeX(), pz(), 0.6, true);
-      for (let i = 0; i < 4; i++) { const { g, r } = makeRuin(); addProp(g, slopeX(), pz(), r); }
+      for (let i = 0; i < 15; i++) { const { g, r } = makeBuilding(rand); addProp(g, upperX(), pz(), r); }
+      for (let i = 0; i < 15; i++) addProp(makeCar(rand), upperX(), pz(), 1.6);
+      for (let i = 0; i < 9; i++) { const { g, r } = makeRuin(rand); addProp(g, upperX(), pz(), r); }
+      for (let i = 0; i < 16; i++) addProp(makeCityTree(rand), upperX(), pz(), 0.6, true);
+      for (let i = 0; i < 3; i++) addProp(makeShed(rand), upperX(), pz(), 1.8);
+      for (let i = 0; i < 9; i++) addProp(makePlanter(rand), upperX(), pz(), 0.8);
+      for (let i = 0; i < 7; i++) addProp(makeBench(rand), upperX(), pz(), 0.9);
+      for (let i = 0; i < 8; i++) addProp(makeFence(rand), upperX(), pz(), 1.4);
+      for (let i = 0; i < 5; i++) addProp(makeBarrel(rand), upperX(), pz(), 0.5);
+      for (let i = 0; i < 18; i++) addProp(makeTuft(rand), upperX(), pz(), 0, false, true);
+      for (let i = 0; i < 7; i++) addProp(makeCar(rand), slopeX(), pz(), 1.6);
+      for (let i = 0; i < 8; i++) addProp(makeCityTree(rand), slopeX(), pz(), 0.6, true);
+      for (let i = 0; i < 4; i++) { const { g, r } = makeRuin(rand); addProp(g, slopeX(), pz(), r); }
     } else if (mapId === 'quarry') {
-      for (let i = 0; i < 9; i++) { const { g, r } = makePlatform(); addProp(g, upperX(), pz(), r); }
-      for (let i = 0; i < 11; i++) { const { g, r } = makeOrePile(); addProp(g, upperX(), pz(), r * 0.9); }
-      for (let i = 0; i < 9; i++) addProp(makeTimberStack(), upperX(), pz(), 1.8);
-      for (let i = 0; i < 4; i++) addProp(makeShed(), upperX(), pz(), 1.8);
-      for (let i = 0; i < 15; i++) { const { g, r } = makeRock(); addProp(g, upperX(), pz(), r * 0.9); }
-      for (let i = 0; i < 9; i++) addProp(makePine(), upperX(), pz(), 1.0, true);
-      for (let i = 0; i < 9; i++) addProp(makeBarrel(), upperX(), pz(), 0.5);
-      for (let i = 0; i < 5; i++) addProp(makeSpool(), upperX(), pz(), 0.8);
-      for (let i = 0; i < 6; i++) addProp(makePallet(), upperX(), pz(), 0.8);
-      for (let i = 0; i < 5; i++) addProp(makeHay(), upperX(), pz(), 0.8);
-      for (let i = 0; i < 14; i++) addProp(makePebble(), upperX(), pz(), 0, false, true);
-      for (let i = 0; i < 9; i++) { const { g, r } = makeRock(); addProp(g, slopeX(), pz(), r * 0.9); }
-      for (let i = 0; i < 4; i++) { const { g, r } = makeOrePile(); addProp(g, slopeX(), pz(), r * 0.9); }
-      for (let i = 0; i < 3; i++) { const { g, r } = makePlatform(); addProp(g, slopeX(), pz(), r); }
+      for (let i = 0; i < 9; i++) { const { g, r } = makePlatform(rand); addProp(g, upperX(), pz(), r); }
+      for (let i = 0; i < 11; i++) { const { g, r } = makeOrePile(rand); addProp(g, upperX(), pz(), r * 0.9); }
+      for (let i = 0; i < 9; i++) addProp(makeTimberStack(rand), upperX(), pz(), 1.8);
+      for (let i = 0; i < 4; i++) addProp(makeShed(rand), upperX(), pz(), 1.8);
+      for (let i = 0; i < 15; i++) { const { g, r } = makeRock(rand); addProp(g, upperX(), pz(), r * 0.9); }
+      for (let i = 0; i < 9; i++) addProp(makePine(rand), upperX(), pz(), 1.0, true);
+      for (let i = 0; i < 9; i++) addProp(makeBarrel(rand), upperX(), pz(), 0.5);
+      for (let i = 0; i < 5; i++) addProp(makeSpool(rand), upperX(), pz(), 0.8);
+      for (let i = 0; i < 6; i++) addProp(makePallet(rand), upperX(), pz(), 0.8);
+      for (let i = 0; i < 5; i++) addProp(makeHay(rand), upperX(), pz(), 0.8);
+      for (let i = 0; i < 14; i++) addProp(makePebble(rand), upperX(), pz(), 0, false, true);
+      for (let i = 0; i < 9; i++) { const { g, r } = makeRock(rand); addProp(g, slopeX(), pz(), r * 0.9); }
+      for (let i = 0; i < 4; i++) { const { g, r } = makeOrePile(rand); addProp(g, slopeX(), pz(), r * 0.9); }
+      for (let i = 0; i < 3; i++) { const { g, r } = makePlatform(rand); addProp(g, slopeX(), pz(), r); }
     } else { // canyon
-      for (let i = 0; i < 48; i++) addProp(makePine(), upperX(), pz(), 1.0, true);
-      for (let i = 0; i < 24; i++) { const { g, r } = makeRock(); addProp(g, upperX(), pz(), r * 0.9); }
-      for (let i = 0; i < 9; i++) { const { g, r } = makeRuin(); addProp(g, upperX(), pz(), r); }
-      for (let i = 0; i < 6; i++) addProp(makeDeadTree(), upperX(), pz(), 0.5, true);
-      for (let i = 0; i < 6; i++) addProp(makeHay(), upperX(), pz(), 0.8);
-      for (let i = 0; i < 5; i++) addProp(makeFence(), upperX(), pz(), 1.4);
-      for (let i = 0; i < 30; i++) addProp(makeTuft(), upperX(), pz(), 0, false, true);
-      for (let i = 0; i < 12; i++) addProp(makePebble(), upperX(), pz(), 0, false, true);
-      for (let i = 0; i < 18; i++) addProp(makePine(), slopeX(), pz(), 1.0, true);
-      for (let i = 0; i < 11; i++) { const { g, r } = makeRock(); addProp(g, slopeX(), pz(), r * 0.9); }
-      for (let i = 0; i < 12; i++) addProp(makeTuft(), slopeX(), pz(), 0, false, true);
+      for (let i = 0; i < 48; i++) addProp(makePine(rand), upperX(), pz(), 1.0, true);
+      for (let i = 0; i < 24; i++) { const { g, r } = makeRock(rand); addProp(g, upperX(), pz(), r * 0.9); }
+      for (let i = 0; i < 9; i++) { const { g, r } = makeRuin(rand); addProp(g, upperX(), pz(), r); }
+      for (let i = 0; i < 6; i++) addProp(makeDeadTree(rand), upperX(), pz(), 0.5, true);
+      for (let i = 0; i < 6; i++) addProp(makeHay(rand), upperX(), pz(), 0.8);
+      for (let i = 0; i < 5; i++) addProp(makeFence(rand), upperX(), pz(), 1.4);
+      for (let i = 0; i < 30; i++) addProp(makeTuft(rand), upperX(), pz(), 0, false, true);
+      for (let i = 0; i < 12; i++) addProp(makePebble(rand), upperX(), pz(), 0, false, true);
+      for (let i = 0; i < 18; i++) addProp(makePine(rand), slopeX(), pz(), 1.0, true);
+      for (let i = 0; i < 11; i++) { const { g, r } = makeRock(rand); addProp(g, slopeX(), pz(), r * 0.9); }
+      for (let i = 0; i < 12; i++) addProp(makeTuft(rand), slopeX(), pz(), 0, false, true);
     }
   }
-  scatterSide(-1);
-  scatterSide(1);
+  if (level && Array.isArray(level.props)) {
+    // Authored level: build exactly what the file lists, in file order.
+    // Each prop's look is pinned by its own variant seed `v`, so editing one
+    // prop never re-rolls the appearance of the others.
+    for (let i = 0; i < level.props.length; i++) {
+      const p = level.props[i];
+      const entry = CATALOG[p.type];
+      if (!entry) continue; // ignore unknown types from newer files
+      const pr = mulberry32((p.v ?? ((i + 1) * 2654435761 ^ seed)) >>> 0);
+      const made = entry.make(pr);
+      const scale = p.scale > 0 ? p.scale : 1;
+      if (scale !== 1) made.g.scale.setScalar(scale);
+      const radius = entry.block(made.r || 0) * scale;
+      addProp(made.g, p.x, p.z, radius, !!entry.penetrable, !!entry.decor, p.rot ?? pr() * Math.PI * 2);
+    }
+  } else {
+    scatterSide(-1);
+    scatterSide(1);
 
-  // Flavor along the middle strip — never enough to hide behind.
-  for (let i = 0; i < 8; i++) {
-    const mx = (rand() * 2 - 1) * 20, mz = (rand() * 2 - 1) * (MAP.halfDepth - 20);
-    if (mapId === 'foundry') addProp(makePipes(), mx, mz, 1.2);
-    else if (mapId === 'rooftops') { if (i < 4) addProp(makeCar(), mx, mz, 1.6); }
-    else { const { g, r } = makeRock(); addProp(g, mx, mz, r * 0.9); }
+    // Flavor along the middle strip — never enough to hide behind.
+    for (let i = 0; i < 8; i++) {
+      const mx = (rand() * 2 - 1) * 20, mz = (rand() * 2 - 1) * (MAP.halfDepth - 20);
+      if (mapId === 'foundry') addProp(makePipes(rand), mx, mz, 1.2);
+      else if (mapId === 'rooftops') { if (i < 4) addProp(makeCar(rand), mx, mz, 1.6); }
+      else { const { g, r } = makeRock(rand); addProp(g, mx, mz, r * 0.9); }
+    }
   }
 
   // --- Exposure sampling: "can the enemy half see this spot at all?" ---
@@ -675,6 +370,25 @@ export function buildWorld(seed, mapId = 'canyon') {
     return p;
   }
 
+  // Player spawn for the hide phase. Authored levels may pin spawn points
+  // per side (A = negative x, B = positive x); otherwise fall back to the
+  // stock random pick. Authored points are clamped into the hide zone and
+  // shoved out of props, same as random ones.
+  function spawnPointOnSide(sideSign, rnd = Math.random) {
+    const list = level && level.spawns && (sideSign < 0 ? level.spawns.A : level.spawns.B);
+    if (list && list.length) {
+      const s = list[(rnd() * list.length) | 0];
+      const x = sideSign * THREE.MathUtils.clamp(Math.abs(s.x), MAP.hideMinX + 2, MAP.hideMaxX - 2);
+      const z = THREE.MathUtils.clamp(s.z, -MAP.hideDepth + 2, MAP.hideDepth - 2);
+      const p = new THREE.Vector3(x, getHeight(x, z), z);
+      resolveCollisions(p, 0.7, p.y);
+      resolveCollisions(p, 0.7, p.y);
+      p.y = getHeight(p.x, p.z);
+      return p;
+    }
+    return randomPointOnSide(sideSign, rnd);
+  }
+
   // Push out of prop sides — but only when the prop's top is above step height,
   // so you can walk (or land) on anything at or below your feet.
   function resolveCollisions(p, radius = 0.6, feetY = -Infinity) {
@@ -706,7 +420,11 @@ export function buildWorld(seed, mapId = 'canyon') {
 
   return {
     group, getHeight, colliders, circles, exposureCount, losClear,
-    randomPointOnSide, resolveCollisions, supportHeight,
+    randomPointOnSide, spawnPointOnSide, resolveCollisions, supportHeight,
     sky: cfg.skyHorizon, fogFar: cfg.fogFar,
+    // Extras for the map editor: it re-registers authored props through
+    // addProp and needs the raw collections + sample eyes to visualize
+    // exposure. The game itself only uses the fields above.
+    propColliders, addProp, samples, cfg, terrain,
   };
 }

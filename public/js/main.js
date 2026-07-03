@@ -23,6 +23,66 @@ const myLoadout = () => ({ gun: GUNS[gunIdx].id, charColor: CHAR_COLORS[charIdx]
 try { $('selMap').value = localStorage.getItem('tms_map') || 'canyon'; } catch (e) { /* private mode */ }
 $('selMap').onchange = () => { try { localStorage.setItem('tms_map', $('selMap').value); } catch (e) { /* private mode */ } };
 
+// ---------------- Custom maps (authored in the map editor, /editor/) ----------------
+// Two sources: the editor's library in localStorage (same origin), and
+// level files committed to public/maps/ (listed by server.js at /api/maps).
+const customMaps = new Map(); // select value -> { source: 'ls'|'url', key }
+
+async function refreshCustomMaps() {
+  const sel = $('selMap');
+  document.getElementById('ogCustom')?.remove();
+  const og = document.createElement('optgroup');
+  og.id = 'ogCustom';
+  og.label = 'CUSTOM MAPS';
+  customMaps.clear();
+  try {
+    const idx = JSON.parse(localStorage.getItem('tms.levels.index') || '[]');
+    for (const m of idx) {
+      const val = 'custom-ls:' + m.id;
+      customMaps.set(val, { source: 'ls', key: 'tms.level.' + m.id });
+      og.appendChild(new Option('✎ ' + m.name, val));
+    }
+  } catch (e) { /* private mode */ }
+  try {
+    const res = await fetch('/api/maps');
+    if (res.ok) {
+      for (const f of await res.json()) {
+        const val = 'custom-file:' + f;
+        if (customMaps.has(val)) continue;
+        customMaps.set(val, { source: 'url', key: 'maps/' + f });
+        og.appendChild(new Option('📁 ' + f.replace(/\.json$/, ''), val));
+      }
+    }
+  } catch (e) { /* static hosting: no /api/maps, localStorage maps still work */ }
+  if (og.children.length) sel.appendChild(og);
+  try {
+    const saved = localStorage.getItem('tms_map');
+    if (saved) sel.value = saved;
+    if (!sel.value) sel.value = 'canyon';
+  } catch (e) { /* private mode */ }
+}
+refreshCustomMaps();
+
+// Resolve the dropdown choice into { map, seed, level }. Stock maps roll a
+// fresh seed per match; authored levels use their pinned seed so the
+// terrain is exactly what the author saw in the editor.
+async function resolveMapChoice() {
+  const val = $('selMap').value;
+  const info = customMaps.get(val);
+  if (!info) return { map: val, seed: (Math.random() * 1e9) | 0, level: null };
+  let level = null;
+  try {
+    level = info.source === 'ls'
+      ? JSON.parse(localStorage.getItem(info.key))
+      : await (await fetch(info.key)).json();
+  } catch (e) { /* fall through */ }
+  if (!level || level.format !== 'tms-level-v1') {
+    setStatus('Could not load that custom map.', true);
+    return null;
+  }
+  return { map: level.mapId || 'canyon', seed: (level.seed ?? 1) | 0, level };
+}
+
 const previewCanvas = $('previewCanvas');
 const pvRenderer = new THREE.WebGLRenderer({ canvas: previewCanvas, antialias: true, alpha: true });
 pvRenderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
@@ -92,14 +152,17 @@ function setStatus(text, isError = false) {
   el.classList.toggle('err', isError);
 }
 
-$('btnBot').onclick = () => {
+$('btnBot').onclick = async () => {
+  const choice = await resolveMapChoice();
+  if (!choice) return;
   startGame({
     mode: 'bot',
     role: 'A',
-    seed: (Math.random() * 1e9) | 0,
+    seed: choice.seed,
     scoreToWin: parseInt($('selScore').value, 10),
     difficulty: $('selDiff').value,
-    map: $('selMap').value,
+    map: choice.map,
+    level: choice.level,
     ...myLoadout(),
   });
 };
@@ -109,21 +172,29 @@ $('btnHost').onclick = async () => {
   setStatus('Connecting…');
   try { await net.connect(); } catch (e) { setStatus(e.message + ' Is the server running with `ws` installed?', true); return; }
 
-  const seed = (Math.random() * 1e9) | 0;
   const scoreToWin = parseInt($('selScore').value, 10);
 
-  net.onControl = (msg) => {
+  net.onControl = async (msg) => {
     if (msg.t === 'created') {
       $('menuMain').classList.add('hidden');
       $('hostInfo').classList.remove('hidden');
       $('roomCode').textContent = msg.code;
       setStatus('Waiting for your friend to join…');
     } else if (msg.t === 'paired') {
+      const choice = await resolveMapChoice();
+      if (!choice) { net.close(); return; }
       const lo = myLoadout();
-      const map = $('selMap').value;
-      net.send({ t: 'start', seed, scoreToWin, map, gun: lo.gun, color: lo.charColor });
+      // The level JSON travels in the start message so the guest builds
+      // the identical authored world (null for stock maps).
+      net.send({
+        t: 'start', seed: choice.seed, scoreToWin, map: choice.map,
+        level: choice.level, gun: lo.gun, color: lo.charColor,
+      });
       setStatus('');
-      startGame({ mode: 'net', role: 'A', seed, scoreToWin, map, net, ...lo });
+      startGame({
+        mode: 'net', role: 'A', seed: choice.seed, scoreToWin,
+        map: choice.map, level: choice.level, net, ...lo,
+      });
       net.onControl = (m) => { if (m.t === 'peerleft' && game) game.peerLeft(); };
     }
   };
@@ -154,7 +225,8 @@ $('btnJoin').onclick = async () => {
     if (d.t === 'start') {
       setStatus('');
       startGame({
-        mode: 'net', role: 'B', seed: d.seed, scoreToWin: d.scoreToWin, map: d.map, net,
+        mode: 'net', role: 'B', seed: d.seed, scoreToWin: d.scoreToWin, map: d.map,
+        level: d.level || null, net,
         enemyLoadout: { gun: d.gun, color: d.color },
         ...myLoadout(),
       });

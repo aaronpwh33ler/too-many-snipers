@@ -1,31 +1,28 @@
-// Optional: commit the current map to <repo>/maps/<slug>.json via the
-// GitHub contents API using a user-supplied fine-grained token.
+// Optional: commit the current level to <repo>/public/maps/<slug>.json via
+// the GitHub contents API using a user-supplied fine-grained token.
 
 import { slugify } from './util.js';
 
 const CFG_KEY = 'tms.github';
+const DEFAULTS = { repo: 'aaronpwh33ler/too-many-snipers', branch: 'main', token: '' };
 
 export function loadGithubConfig() {
-  try {
-    return JSON.parse(localStorage.getItem(CFG_KEY)) ||
-      { repo: 'aaronpwh33ler/too-many-snipers', branch: 'main', token: '' };
-  } catch {
-    return { repo: 'aaronpwh33ler/too-many-snipers', branch: 'main', token: '' };
-  }
+  try { return { ...DEFAULTS, ...JSON.parse(localStorage.getItem(CFG_KEY)) }; }
+  catch { return { ...DEFAULTS }; }
 }
 
 export function saveGithubConfig(cfg) {
   localStorage.setItem(CFG_KEY, JSON.stringify(cfg));
 }
 
-export async function pushMapToGithub(map, cfg) {
+export async function pushLevelToGithub(level, cfg) {
   const repo = (cfg.repo || '').trim();
   const branch = (cfg.branch || 'main').trim();
   const token = (cfg.token || '').trim();
   if (!/^[\w.-]+\/[\w.-]+$/.test(repo)) throw new Error('Repo must look like owner/repo');
   if (!token) throw new Error('Paste a GitHub token first');
 
-  const path = `maps/${slugify(map.name)}.json`;
+  const path = `public/maps/${slugify(level.name)}.json`;
   const apiUrl = `https://api.github.com/repos/${repo}/contents/${path}`;
   const headers = {
     'Authorization': `Bearer ${token}`,
@@ -42,20 +39,19 @@ export async function pushMapToGithub(map, cfg) {
     throw new Error(`GitHub read failed (${probe.status}) — check repo/branch/token`);
   }
 
-  const json = JSON.stringify(map, null, 1);
+  const json = JSON.stringify(level, null, 1);
   const bytes = new TextEncoder().encode(json);
   let bin = '';
   for (let i = 0; i < bytes.length; i += 0x8000) {
     bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
   }
-  const content = btoa(bin);
 
   const res = await fetch(apiUrl, {
     method: 'PUT',
     headers,
     body: JSON.stringify({
-      message: `${sha ? 'Update' : 'Add'} map: ${map.name}`,
-      content,
+      message: `${sha ? 'Update' : 'Add'} map: ${level.name}`,
+      content: btoa(bin),
       branch,
       ...(sha ? { sha } : {}),
     }),
