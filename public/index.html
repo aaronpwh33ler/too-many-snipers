@@ -1,0 +1,299 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Too Many Snipers</title>
+<style>
+  :root {
+    --accent: #e8a33d;
+    --danger: #e04a3a;
+    --ok: #7ec850;
+    --panel: rgba(14, 18, 14, 0.88);
+  }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body { width: 100%; height: 100%; overflow: hidden; background: #0b0e0b; }
+  body { font-family: "Avenir Next", "Futura", "Helvetica Neue", sans-serif; color: #e8e6df; user-select: none; }
+  canvas { display: block; }
+
+  .overlay { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; z-index: 20; }
+  .hidden { display: none !important; }
+
+  /* ---------- Menu ---------- */
+  #menu { background: radial-gradient(ellipse at 50% 30%, #1c241a 0%, #0b0e0b 75%); flex-direction: column; }
+  #menu h1 {
+    font-size: clamp(42px, 7vw, 84px); font-weight: 800; letter-spacing: 0.06em;
+    color: var(--accent); text-transform: uppercase; text-shadow: 0 4px 0 #00000088;
+  }
+  #menu .sub { margin: 6px 0 40px; color: #9aa08e; letter-spacing: 0.3em; text-transform: uppercase; font-size: 13px; }
+  #menuRow { display: flex; gap: 18px; align-items: stretch; justify-content: center; flex-wrap: wrap; }
+  .menu-card { background: var(--panel); border: 1px solid #2c352a; border-radius: 10px; padding: 28px 34px; width: 380px; }
+  #loadoutCard { width: 340px; padding: 18px 22px; display: flex; flex-direction: column; }
+  .loadout-title { font-size: 12px; letter-spacing: 0.3em; text-transform: uppercase; color: #9aa08e; margin-bottom: 10px; text-align: center; }
+  #previewCanvas {
+    width: 100%; height: 280px; border-radius: 8px; display: block;
+    background: radial-gradient(ellipse at 50% 85%, #26301f 0%, #12160f 80%);
+    border: 1px solid #2c352a;
+  }
+  .sel-label { font-size: 10px; letter-spacing: 0.28em; text-transform: uppercase; color: #9aa08e; margin: 12px 0 4px; }
+  .sel-row { display: flex; align-items: center; gap: 10px; }
+  .sel-row button {
+    width: 40px; min-width: 40px; padding: 6px 0; font-size: 20px; font-weight: 700; cursor: pointer;
+    background: #232b20; color: #e8e6df; border: 1px solid #3a4536; border-radius: 6px; font-family: inherit;
+  }
+  .sel-row button:hover { background: var(--accent); color: #14170f; }
+  .sel-info { flex: 1; min-height: 44px; }
+  .sel-name { font-size: 16px; font-weight: 800; letter-spacing: 0.15em; color: var(--accent); }
+  .menu-card button {
+    display: block; width: 100%; margin: 8px 0; padding: 13px; font-size: 17px; font-weight: 700;
+    font-family: inherit; letter-spacing: 0.08em; text-transform: uppercase; cursor: pointer;
+    background: #232b20; color: #e8e6df; border: 1px solid #3a4536; border-radius: 6px; transition: all .12s;
+  }
+  .menu-card button:hover { background: var(--accent); color: #14170f; border-color: var(--accent); }
+  .menu-card button.primary { background: var(--accent); color: #14170f; border-color: var(--accent); }
+  .menu-card button.primary:hover { background: #ffc060; }
+  .row { display: flex; gap: 10px; align-items: center; justify-content: space-between; margin: 12px 0 4px; }
+  .row label { font-size: 12px; letter-spacing: 0.15em; text-transform: uppercase; color: #9aa08e; }
+  .row select, .row input {
+    font-family: inherit; font-size: 15px; padding: 7px 10px; background: #161b14; color: #e8e6df;
+    border: 1px solid #3a4536; border-radius: 5px; outline: none;
+  }
+  .row input { width: 120px; text-transform: uppercase; letter-spacing: 0.3em; text-align: center; }
+  #hostInfo { text-align: center; margin-top: 14px; }
+  #roomCode { font-size: 44px; letter-spacing: 0.35em; color: var(--accent); font-weight: 800; margin: 6px 0; }
+  .small { font-size: 12px; color: #9aa08e; line-height: 1.5; }
+  #netStatus { margin-top: 10px; font-size: 13px; color: #9aa08e; text-align: center; min-height: 18px; }
+  #netStatus.err { color: var(--danger); }
+
+  /* ---------- HUD ---------- */
+  #hud { position: fixed; inset: 0; pointer-events: none; z-index: 10; }
+  #phaseBar { position: absolute; top: 18px; left: 50%; transform: translateX(-50%); text-align: center; }
+  #phaseName { font-size: 13px; letter-spacing: 0.35em; text-transform: uppercase; color: var(--accent); }
+  #timer { font-size: 44px; font-weight: 800; text-shadow: 0 2px 6px #000; }
+  #scoreBar {
+    position: absolute; top: 18px; left: 24px; background: var(--panel); border: 1px solid #2c352a;
+    border-radius: 8px; padding: 10px 16px; font-size: 15px; line-height: 1.7;
+  }
+  #scoreBar b { color: var(--accent); font-size: 19px; }
+  #roundLabel { position: absolute; top: 18px; right: 24px; background: var(--panel); border: 1px solid #2c352a; border-radius: 8px; padding: 10px 16px; font-size: 13px; letter-spacing: .15em; text-transform: uppercase; color: #9aa08e; }
+  #enemyDir { position: absolute; top: 112px; left: 50%; transform: translateX(-50%); text-align: center; }
+  #enemyDir svg { display: block; margin: 0 auto; filter: drop-shadow(0 2px 4px #000a); }
+  #enemyDir .lbl { font-size: 10px; letter-spacing: 0.3em; color: var(--danger); font-weight: 700; text-shadow: 0 1px 3px #000; margin-top: 2px; }
+  #banner {
+    position: absolute; top: 26%; left: 50%; transform: translateX(-50%); text-align: center;
+    font-size: 40px; font-weight: 800; letter-spacing: 0.1em; text-transform: uppercase;
+    text-shadow: 0 3px 10px #000; white-space: nowrap; transition: opacity 0.4s;
+  }
+  #subBanner { position: absolute; top: calc(26% + 56px); left: 50%; transform: translateX(-50%); font-size: 16px; color: #cfcdc2; text-shadow: 0 2px 6px #000; white-space: nowrap; transition: opacity 0.4s; }
+  #hint {
+    position: absolute; bottom: 26px; left: 50%; transform: translateX(-50%);
+    background: var(--panel); border: 1px solid #2c352a; border-radius: 8px; padding: 10px 20px;
+    font-size: 14px; letter-spacing: 0.05em; color: #cfcdc2; white-space: nowrap;
+  }
+  #hint b { color: var(--accent); }
+  #exposure {
+    position: absolute; bottom: 84px; left: 50%; transform: translateX(-50%);
+    font-size: 15px; font-weight: 700; letter-spacing: 0.15em; text-transform: uppercase; text-shadow: 0 2px 4px #000;
+  }
+  #boltBar { position: absolute; bottom: 90px; left: 50%; transform: translateX(-50%); width: 130px; height: 5px; background: #ffffff22; border-radius: 3px; overflow: hidden; }
+  #boltFill { height: 100%; width: 100%; background: var(--accent); }
+  #breathBar {
+    position: fixed; bottom: 96px; left: 50%; transform: translateX(-50%); z-index: 12;
+    width: 150px; height: 6px; background: #ffffff22; border-radius: 3px; overflow: hidden; pointer-events: none;
+  }
+  #breathFill { height: 100%; width: 100%; background: #4f8fd6; }
+  #crosshair { position: absolute; top: 50%; left: 50%; transform: translate(-50%,-50%); font-size: 20px; color: #ffffff88; }
+
+  /* ---------- Scope ---------- */
+  #scope { position: fixed; inset: 0; pointer-events: none; z-index: 11; }
+  #scope .mask {
+    position: absolute; inset: 0;
+    background: radial-gradient(circle at 50% 50%, transparent 0 33vmin, rgba(0,0,0,0.985) 34.5vmin 100%);
+  }
+  #scope .ring { position: absolute; top: 50%; left: 50%; width: 67vmin; height: 67vmin; transform: translate(-50%,-50%); border-radius: 50%; border: 3px solid #000; box-shadow: inset 0 0 40px #000000cc; }
+  #scope .hline, #scope .vline { position: absolute; background: #0a0a0a; }
+  #scope .hline { top: calc(50% - 0.75px); left: calc(50% - 33vmin); width: 66vmin; height: 1.5px; }
+  #scope .vline { left: calc(50% - 0.75px); top: calc(50% - 33vmin); height: 66vmin; width: 1.5px; }
+  #scope .mildot { position: absolute; top: 50%; left: 50%; width: 5px; height: 5px; margin: -2.5px; border-radius: 50%; background: #0a0a0a; }
+  #zoomLabel {
+    position: absolute; top: calc(50% + 27vmin); left: 50%; transform: translateX(-50%);
+    color: #cfcdc2; font-size: 15px; font-weight: 700; letter-spacing: 0.2em; text-shadow: 0 1px 3px #000;
+  }
+
+  #damageFlash { position: fixed; inset: 0; background: #c01808; opacity: 0; pointer-events: none; z-index: 12; transition: opacity 1.2s; }
+
+  /* ---------- Pose wheel (hold Q, flick mouse, release) ---------- */
+  #poseMenu {
+    position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%);
+    z-index: 13; pointer-events: none; filter: drop-shadow(0 6px 24px #000c);
+  }
+  #poseMenu .wedge { fill: rgba(20, 26, 19, 0.88); stroke: #3a4536; stroke-width: 1.5; transition: fill .08s; }
+  #poseMenu .wedge.sel { fill: var(--accent); stroke: #ffc060; }
+  #poseMenu .wlbl { fill: #cfcdc2; font-size: 15px; font-weight: 700; letter-spacing: 0.12em; font-family: inherit; }
+  #poseMenu .wlbl.sel { fill: #14170f; }
+  #poseMenu .icon { stroke: #cfcdc2; stroke-width: 2.5; fill: none; stroke-linecap: round; }
+  #poseMenu .icon circle { fill: #cfcdc2; stroke: none; }
+  #poseMenu .icon.sel { stroke: #14170f; }
+  #poseMenu .icon.sel circle { fill: #14170f; }
+  #poseMenu .hub { fill: rgba(14, 18, 14, 0.95); stroke: #3a4536; stroke-width: 1.5; }
+  #poseMenu .hubMain { fill: var(--accent); font-size: 17px; font-weight: 800; letter-spacing: 0.1em; }
+  #poseMenu .hubSub { fill: #9aa08e; font-size: 9px; letter-spacing: 0.35em; }
+
+  /* ---------- Resume / match end ---------- */
+  #resume, #matchEnd { background: rgba(5,8,5,0.75); flex-direction: column; }
+  #resume .menu-card, #matchEnd .menu-card { text-align: center; }
+  #matchResult { font-size: 34px; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; margin-bottom: 6px; }
+  #matchScore { font-size: 18px; color: #cfcdc2; margin-bottom: 20px; }
+</style>
+</head>
+<body>
+
+<div id="menu" class="overlay">
+  <h1>Too Many Snipers</h1>
+  <div class="sub">One shot. One round. Don't get found.</div>
+  <div id="menuRow">
+  <div class="menu-card" id="loadoutCard">
+    <div class="loadout-title">Loadout</div>
+    <canvas id="previewCanvas"></canvas>
+    <div class="sel-label">Rifle</div>
+    <div class="sel-row">
+      <button id="gunPrev">&#8249;</button>
+      <div class="sel-info"><div class="sel-name" id="gunName"></div><div class="small" id="gunDesc"></div></div>
+      <button id="gunNext">&#8250;</button>
+    </div>
+    <div class="sel-label">Operative</div>
+    <div class="sel-row">
+      <button id="charPrev">&#8249;</button>
+      <div class="sel-info"><div class="sel-name" id="charName"></div><div class="small" id="charDesc"></div></div>
+      <button id="charNext">&#8250;</button>
+    </div>
+  </div>
+  <div class="menu-card">
+    <div id="menuMain">
+      <button id="btnBot" class="primary">Play vs Bot</button>
+      <button id="btnHost">Host — Play a Friend</button>
+      <div class="row">
+        <label>Join code</label>
+        <input id="joinCode" maxlength="4" placeholder="ABCD">
+        <button id="btnJoin" style="width:90px; margin:0;">Join</button>
+      </div>
+      <div class="row">
+        <label>Map</label>
+        <select id="selMap">
+          <option value="canyon" selected>Canyon</option>
+          <option value="foundry">Foundry</option>
+          <option value="rooftops">Rooftops</option>
+          <option value="quarry">Quarry</option>
+        </select>
+      </div>
+      <div class="row">
+        <label>First to</label>
+        <select id="selScore">
+          <option value="3" selected>3 rounds</option>
+          <option value="5">5 rounds</option>
+          <option value="10">10 rounds</option>
+          <option value="33">33 rounds</option>
+        </select>
+      </div>
+      <div class="row">
+        <label>Bot difficulty</label>
+        <select id="selDiff">
+          <option value="easy">Easy</option>
+          <option value="normal" selected>Normal</option>
+          <option value="hard">Hard</option>
+        </select>
+      </div>
+    </div>
+    <div id="hostInfo" class="hidden">
+      <div class="small">Room code — send this to your friend:</div>
+      <div id="roomCode">----</div>
+      <div class="small">They open this same address on their computer,<br>type the code, and hit Join.</div>
+      <button id="btnCancelHost" style="margin-top:16px;">Cancel</button>
+    </div>
+    <div id="netStatus"></div>
+  </div>
+  </div>
+</div>
+
+<div id="hud" class="hidden">
+  <div id="scoreBar">YOU <b id="scoreMe">0</b> &nbsp;—&nbsp; <b id="scoreFoe">0</b> <span id="foeName">BOT</span></div>
+  <div id="roundLabel">Round 1</div>
+  <div id="phaseBar"><div id="phaseName"></div><div id="timer"></div></div>
+  <div id="enemyDir" class="hidden">
+    <svg id="enemyDirArrow" width="44" height="44" viewBox="0 0 48 48">
+      <path d="M24 3 L38 36 L24 27 L10 36 Z" fill="#e04a3a" stroke="#00000055" stroke-width="1.5"/>
+    </svg>
+    <div class="lbl">ENEMY</div>
+  </div>
+  <div id="banner" style="opacity:0"></div>
+  <div id="subBanner" style="opacity:0"></div>
+  <div id="exposure" class="hidden"></div>
+  <div id="boltBar" class="hidden"><div id="boltFill"></div></div>
+  <div id="crosshair" class="hidden">+</div>
+  <div id="hint"></div>
+</div>
+
+<div id="poseMenu" class="hidden">
+  <svg viewBox="0 0 300 300" width="360" height="360">
+    <path id="wedgeStand"  class="wedge" d="M30.5,81 A138,138 0 0 1 269.5,81 L195,124 A52,52 0 0 0 105,124 Z"/>
+    <path id="wedgeCrouch" class="wedge" d="M269.5,81 A138,138 0 0 1 150,288 L150,202 A52,52 0 0 0 195,124 Z"/>
+    <path id="wedgeProne"  class="wedge" d="M150,288 A138,138 0 0 1 30.5,81 L105,124 A52,52 0 0 0 150,202 Z"/>
+
+    <!-- stick-figure icons -->
+    <g class="icon">
+      <circle cx="150" cy="32" r="5"/><line x1="150" y1="38" x2="150" y2="60"/>
+      <line x1="150" y1="44" x2="141" y2="54"/><line x1="150" y1="44" x2="159" y2="54"/>
+      <line x1="150" y1="60" x2="144" y2="72"/><line x1="150" y1="60" x2="156" y2="72"/>
+    </g>
+    <g class="icon">
+      <circle cx="224" cy="160" r="5"/><line x1="224" y1="165" x2="232" y2="176"/>
+      <line x1="232" y1="176" x2="226" y2="186"/><line x1="226" y1="186" x2="238" y2="188"/>
+    </g>
+    <g class="icon">
+      <circle cx="52" cy="180" r="4.5"/><line x1="57" y1="181" x2="86" y2="181"/>
+      <line x1="72" y1="181" x2="78" y2="176"/>
+    </g>
+
+    <text id="lblStand"  class="wlbl" x="150" y="98"  text-anchor="middle">STAND</text>
+    <text id="lblCrouch" class="wlbl" x="226" y="206" text-anchor="middle">CROUCH</text>
+    <text id="lblProne"  class="wlbl" x="70"  y="206" text-anchor="middle">PRONE</text>
+
+    <circle cx="150" cy="150" r="47" class="hub"/>
+    <text id="poseCenter" x="150" y="147" text-anchor="middle" class="hubMain">CROUCH</text>
+    <text x="150" y="164" text-anchor="middle" class="hubSub">POSE</text>
+  </svg>
+</div>
+
+<div id="scope" class="hidden">
+  <div class="mask"></div><div class="ring"></div>
+  <div class="hline"></div><div class="vline"></div><div class="mildot"></div>
+  <div id="zoomLabel">9&times;</div>
+</div>
+<div id="breathBar" class="hidden"><div id="breathFill"></div></div>
+<div id="damageFlash"></div>
+
+<div id="resume" class="overlay hidden">
+  <div class="menu-card">
+    <div style="font-size:20px; font-weight:700; margin-bottom:10px;">Paused</div>
+    <div class="small" style="margin-bottom:14px;">Click below to grab the mouse and get back in the fight.</div>
+    <button id="btnResume" class="primary">Resume</button>
+    <button id="btnQuit">Quit to Menu</button>
+  </div>
+</div>
+
+<div id="matchEnd" class="overlay hidden">
+  <div class="menu-card">
+    <div id="matchResult">Victory</div>
+    <div id="matchScore">3 — 1</div>
+    <button id="btnRematch" class="primary">Rematch</button>
+    <button id="btnMenu">Main Menu</button>
+    <div id="rematchStatus" class="small" style="margin-top:10px;"></div>
+  </div>
+</div>
+
+<script type="importmap">
+  { "imports": { "three": "./lib/three.module.js" } }
+</script>
+<script type="module" src="./js/main.js"></script>
+</body>
+</html>
