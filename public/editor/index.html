@@ -1,0 +1,148 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#10141c">
+<title>Too Many Snipers — Map Editor</title>
+<link rel="stylesheet" href="style.css">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🎯</text></svg>">
+<script type="importmap">
+{
+  "imports": {
+    "three": "../lib/three.module.js"
+  }
+}
+</script>
+</head>
+<body>
+<div id="viewport"></div>
+
+<!-- Top bar -->
+<header id="topbar">
+  <button id="btn-menu" class="icon-btn" title="Menu">☰</button>
+  <button id="map-name" title="Rename map">Untitled</button>
+  <div class="spacer"></div>
+  <button id="btn-undo" class="icon-btn" title="Undo" disabled>↩</button>
+  <button id="btn-redo" class="icon-btn" title="Redo" disabled>↪</button>
+  <button id="btn-zones" class="icon-btn active" title="Toggle hide-zone overlay">🟪</button>
+  <button id="btn-check" class="icon-btn" title="Check for un-findable hiding pockets">🔎</button>
+</header>
+
+<!-- Contextual panel -->
+<div id="context-panel">
+
+  <div id="prop-palette" class="ctx hidden">
+    <div id="palette-strip"></div>
+  </div>
+
+  <div id="selection-controls" class="ctx hidden">
+    <label>Rotate
+      <input id="sel-rot" type="range" min="0" max="360" step="1" value="0">
+    </label>
+    <label>Scale
+      <input id="sel-scale" type="range" min="50" max="250" step="5" value="100">
+    </label>
+    <button id="sel-reroll" class="mini-btn" title="Re-roll this prop's look">🎲</button>
+    <button id="sel-dup" class="mini-btn">Copy</button>
+    <button id="sel-del" class="mini-btn danger">Delete</button>
+  </div>
+
+  <div id="spawn-controls" class="ctx hidden">
+    <span class="ctx-hint">Tap a side to add a spawn point · drag to move</span>
+    <button id="spawn-del" class="mini-btn danger hidden">Delete</button>
+  </div>
+</div>
+
+<!-- Bottom toolbar -->
+<nav id="toolbar">
+  <button class="tool active" data-tool="orbit" title="Camera">🎥<span>Camera</span></button>
+  <button class="tool" data-tool="props"  title="Place & edit props">📦<span>Props</span></button>
+  <button class="tool" data-tool="spawns" title="Spawn points">🚩<span>Spawns</span></button>
+</nav>
+
+<!-- Slide-in menu -->
+<div id="menu-scrim" class="hidden"></div>
+<aside id="menu" class="hidden">
+  <h2>Too Many Snipers <span class="sub">Map Editor</span></h2>
+  <p class="hint"><a href="../">← back to the game</a></p>
+
+  <section>
+    <h3>Maps</h3>
+    <div class="row">
+      <button id="menu-new" class="wide-btn">＋ New</button>
+      <button id="menu-save" class="wide-btn">💾 Save</button>
+    </div>
+    <div id="map-list"></div>
+  </section>
+
+  <section>
+    <h3>Terrain</h3>
+    <label class="field">Biome
+      <select id="set-biome"></select>
+    </label>
+    <label class="field">Terrain seed
+      <div class="row">
+        <input id="set-seed" type="text" inputmode="numeric" autocomplete="off">
+        <button id="btn-roll" class="wide-btn" style="flex:0 0 auto;">🎲 Roll</button>
+      </div>
+    </label>
+    <p class="hint">Terrain is generated from biome + seed (props stay put and
+    re-snap to the new ground). The two halves always slope down toward the
+    middle — cover comes from props, not hills.</p>
+  </section>
+
+  <section>
+    <h3>Fairness tools</h3>
+    <div class="row">
+      <button id="menu-mirror-ab" class="wide-btn">Mirror RED → BLUE</button>
+    </div>
+    <div class="row">
+      <button id="menu-mirror-ba" class="wide-btn">Mirror BLUE → RED</button>
+    </div>
+    <p class="hint">🔎 in the top bar scans both hide zones for spots the enemy
+    can never see (exposure &lt; 2) — the game refuses lock-ins there, so
+    fewer red markers = a better map. Trees block sight but not bullets;
+    solid props block both and are climbable.</p>
+  </section>
+
+  <section>
+    <h3>Files</h3>
+    <div class="row">
+      <button id="menu-export" class="wide-btn">⬇ Export .json</button>
+      <button id="menu-share" class="wide-btn">📤 Share</button>
+    </div>
+    <div class="row">
+      <button id="menu-import" class="wide-btn">⬆ Import .json</button>
+      <input id="import-file" type="file" accept=".json,application/json" hidden>
+    </div>
+    <p class="hint">Saved maps appear automatically under CUSTOM MAPS in the
+    game menu on this device. Export/commit to share them or keep them in the
+    repo.</p>
+  </section>
+
+  <section>
+    <h3>Commit to GitHub</h3>
+    <p class="hint">Writes the map to <code>public/maps/</code> so it ships with
+    the game. Use a fine-grained token with <b>Contents: read &amp; write</b>
+    for this repo only.</p>
+    <label class="field">Repo
+      <input id="gh-repo" type="text" placeholder="owner/repo" autocapitalize="off" autocorrect="off">
+    </label>
+    <label class="field">Branch
+      <input id="gh-branch" type="text" placeholder="main" autocapitalize="off" autocorrect="off">
+    </label>
+    <label class="field">Token
+      <input id="gh-token" type="password" placeholder="github_pat_…">
+    </label>
+    <button id="menu-push" class="wide-btn">☁ Commit map to GitHub</button>
+  </section>
+</aside>
+
+<div id="toast" class="hidden"></div>
+
+<script type="module" src="js/app.js"></script>
+</body>
+</html>

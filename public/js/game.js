@@ -62,7 +62,7 @@ export class Game {
     sun.shadow.normalBias = 0.6;
     this.scene.add(sun);
 
-    this.world = buildWorld(opts.seed, opts.map);
+    this.world = buildWorld(opts.seed, opts.map, opts.level || null);
     this.scene.background = new THREE.Color(this.world.sky);
     this.scene.fog = new THREE.Fog(this.world.sky, 260, this.world.fogFar);
     this.scene.add(this.world.group);
@@ -399,7 +399,7 @@ export class Game {
     this.enemy.locked = false;
     this.enemy.group.visible = false;
 
-    const spawn = this.world.randomPointOnSide(this.sideSign);
+    const spawn = this.world.spawnPointOnSide(this.sideSign);
     this.me.feet.copy(spawn);
     this.me.yaw = Math.atan2(this.sideSign, 0); // face the enemy half
     this.me.pitch = 0;

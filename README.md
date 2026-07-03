@@ -9,29 +9,30 @@ Play against a bot, or host a room and play a friend over WebSocket.
 
 ---
 
-> ## 📐 Building a map editor? Read this first.
+> ## 🛠 The map editor lives at [`public/editor/`](public/editor/) — open `/editor/` in the browser.
 >
-> **This game has no level files.** Every battlefield is generated *procedurally
-> and deterministically* from two inputs: an integer **`seed`** and a **`mapId`**
-> (`canyon` / `foundry` / `rooftops` / `quarry`). The terrain, every tree, crate,
-> and rock, their positions, rotations, and colors are all produced by seeded RNG
-> inside [`public/js/world.js`](public/js/world.js). Give two machines the same
-> `(seed, mapId)` and they build byte-identical worlds — that is how multiplayer
-> stays in sync without streaming any geometry.
+> Stock battlefields are generated *procedurally and deterministically* from an
+> integer **`seed`** and a **`mapId`** (`canyon` / `foundry` / `rooftops` /
+> `quarry`) inside [`public/js/world.js`](public/js/world.js). Give two machines
+> the same `(seed, mapId)` and they build byte-identical worlds — that is how
+> multiplayer stays in sync without streaming any geometry.
 >
-> So there is currently **nothing on disk for an editor to read or write.** To
-> build a map editor you have two options, both described in full in
-> [**§9 Building a Map Editor**](#9-building-a-map-editor):
+> On top of that, the game now also loads **authored levels** — the "Option 2"
+> path proposed in [§9](#9-building-a-map-editor) is implemented:
 >
-> 1. **Seed browser** — cheap. Let the user roll seeds + pick a map, preview the
->    result, and export the `(seed, mapId)` pair. No game changes needed.
-> 2. **Authored levels** — real editing. Define an explicit level file (a JSON
->    schema is proposed below) listing prop placements, and add a small
->    data-driven loading path to `world.js` so the game can build a map from that
->    file instead of from the random scatter. This is what you almost certainly
->    want, and everything you need to implement it — coordinate system, prop
->    catalog, collider rules, and the exposure/legality constraints — is
->    documented in the sections that follow.
+> - **`tms-level-v1` files** pick the terrain via `mapId` + `seed` and pin every
+>   prop (`type, x, z, rot, scale, v`) plus optional per-side spawn points.
+>   `buildWorld(seed, mapId, level)` builds them; prop builders live in
+>   [`public/js/props-catalog.js`](public/js/props-catalog.js).
+> - **The editor** (`/editor/`, phone-friendly) authors those files against the
+>   real engine: same terrain, same prop builders, same exposure rule (its 🔎
+>   check marks any hiding pocket with `exposureCount < 2`, which the game would
+>   refuse to let a player lock into anyway).
+> - **Playing them:** maps saved in the editor appear under **CUSTOM MAPS** in
+>   the game menu on the same device/browser; files committed to
+>   [`public/maps/`](public/maps/) are listed there too (via `/api/maps` when
+>   running the Node server). In multiplayer the host sends the level JSON in
+>   the `start` message, so both peers build the identical authored world.
 
 ---
 
@@ -63,6 +64,11 @@ npm start     # then open http://localhost:8080
 ```
 
 `VS Bot` works even without `npm install`; multiplayer needs the `ws` package.
+The **map editor** is at `http://localhost:8080/editor/` (also linked from the
+menu). A GitHub Pages workflow deploys `public/` on every push to `main`, so
+the game (VS Bot) and the editor are also playable from a phone at
+`https://aaronpwh33ler.github.io/too-many-snipers/` — maps built there appear
+in that browser's CUSTOM MAPS list instantly.
 
 ⚠️ Do **not** open `public/index.html` directly (`file://`) — browsers block ES
 modules that way. It must be served, hence the launcher.
@@ -85,7 +91,10 @@ bundler, no npm dependencies beyond `ws`.
 | `public/js/world.js` | **The map.** Seeded procedural terrain, all prop builders & scatter, the collider arrays, and the exposure / line-of-sight system. *This is the file a map editor integrates with.* |
 | `public/js/soldier.js` | Low-poly character mannequin + rifle models. Pose height reference table. Gun & color catalogs. |
 | `public/js/bot.js` | The AI opponent: scan → detect → aim → fire, with difficulty presets. |
+| `public/js/props-catalog.js` | Every prop builder (`makePine`, `makeContainer`, …) parameterized by a PRNG, plus the `CATALOG` table (block radius, penetrable/decor flags). Shared by the game and the editor. |
 | `public/js/rng.js` | `mulberry32` seeded PRNG + value-noise `fbm`. The source of all determinism. |
+| `public/editor/` | **The map editor.** Phone-friendly Three.js app that authors `tms-level-v1` files against the real engine (same terrain, props, exposure rule). Auto-saves to localStorage, exports/imports JSON, and can commit maps to `public/maps/` via the GitHub API. |
+| `public/maps/` | Authored levels that ship with the game (listed in the menu via `/api/maps`). |
 | `public/js/net.js` | Thin WebSocket client wrapper. |
 | `public/js/audio.js` | All SFX synthesized at runtime via WebAudio — no audio assets. |
 | `public/lib/three.module.js` | Three.js r160, vendored. |
@@ -417,32 +426,33 @@ helps a user *find* a map they like:
 
 Limitation: you cannot *place* or *remove* anything. You're curating randomness.
 
-### Option 2 — Authored levels (recommended)
+### Option 2 — Authored levels (✅ implemented — this is what `/editor/` produces)
 
-To actually place cover, define an explicit level file and add a data-driven path
-to `world.js`. Nothing about the rest of the game has to change.
+The level file format shipped as proposed, with one addition: a per-prop
+**variant seed `v`** that pins the prop's randomized look (color, tier count,
+stacking…), so editing one prop never re-rolls its neighbors and both
+multiplayer peers build identical geometry.
 
-**Proposed level schema** (`tms-level-v1`):
+**Level schema** (`tms-level-v1`, see [`public/maps/twin-pines.json`](public/maps/twin-pines.json)):
 
 ```jsonc
 {
   "format": "tms-level-v1",
+  "version": 1,
+  "id": "lvl_abc123",         // editor bookkeeping — ignored by the game
+  "name": "Twin Pines",       // shown in the CUSTOM MAPS menu
   "mapId": "canyon",          // selects CFG: slope shape + palette + sky + water + fog
-  "seed": 12345,              // still needed: drives the terrain height field & noise,
-                              // and per-instance prop variety if you don't pin it
+  "seed": 424242,             // drives the terrain height field & noise
   "props": [
     // Ground Y is derived from getHeight(x,z) at load — never authored.
-    { "type": "container", "x": -70, "z": -30, "rot": 0.0, "stacked": true },
-    { "type": "pine",      "x": -60, "z":  12, "rot": 1.2 },
-    { "type": "rock",      "x": -45, "z": -50, "rot": 0.0, "scale": 1.8 },
-    { "type": "crates",    "x": -85, "z":  40, "rot": 0.7 }
-    // ...one entry per placed prop
+    // rot = Y rotation (radians), scale = uniform, v = uint32 variant seed.
+    { "type": "pine", "x": -60.5, "z": 12, "rot": 1.2, "scale": 1, "v": 913882211 }
+    // ...one entry per placed prop, built in file order
   ],
-
-  // OPTIONAL — omit to keep the stock random-but-legal spawns.
+  // OPTIONAL — omit (or leave empty) to keep the stock random-but-legal spawns.
   "spawns": {
-    "A": [ { "x": -80, "z": -60 }, { "x": -95, "z": 20 } ],
-    "B": [ { "x":  80, "z":  60 }, { "x":  95, "z": -20 } ]
+    "A": [ { "x": -95, "z": -70 }, { "x": -95, "z": 70 } ],
+    "B": [ { "x":  95, "z":  70 }, { "x":  95, "z": -70 } ]
   }
 }
 ```
@@ -464,7 +474,18 @@ Field notes for the editor author:
   should pick from your list (snapping to ground and shoving out of prop circles
   via `resolveCollisions`) instead of `randomPointOnSide`.
 
-**Wiring it into `world.js`.** Add an optional third argument and branch:
+**How it's wired** (matches the sketch that used to live here):
+`buildWorld(seed, mapId, level)` branches to a data-driven loop over
+`level.props` — catalog lookup in `props-catalog.js`, per-prop
+`mulberry32(p.v)` for the look, `addProp(..., rot)` with the authored rotation
+(the `rot` parameter was added so the legacy scatter still consumes `rand()`
+exactly as before — verified byte-identical across all four maps).
+`spawnPointOnSide(sideSign)` prefers `level.spawns` and falls back to
+`randomPointOnSide`. `main.js` resolves the menu choice (localStorage library
+or `public/maps/` via `/api/maps`) and threads `level` through `Game` into
+`buildWorld`; the multiplayer host includes it in the `start` message.
+
+The original integration sketch, for reference:
 
 ```js
 export function buildWorld(seed, mapId = 'canyon', level = null) {

@@ -26,6 +26,15 @@ const MIME = {
 const server = http.createServer((req, res) => {
   let urlPath = decodeURIComponent(req.url.split('?')[0]);
   if (urlPath === '/') urlPath = '/index.html';
+  if (urlPath === '/editor' || urlPath === '/editor/') urlPath = '/editor/index.html';
+  // Custom maps committed to public/maps/ — the menu lists them from here.
+  if (urlPath === '/api/maps') {
+    fs.readdir(path.join(PUB, 'maps'), (err, files) => {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify(err ? [] : files.filter((f) => f.endsWith('.json')).sort()));
+    });
+    return;
+  }
   const filePath = path.join(PUB, path.normalize(urlPath));
   if (!filePath.startsWith(PUB)) { res.writeHead(403); res.end(); return; }
   fs.readFile(filePath, (err, data) => {
