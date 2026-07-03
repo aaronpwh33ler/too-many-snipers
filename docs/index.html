@@ -1,0 +1,150 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#10141c">
+<title>Too Many Snipers — Map Editor</title>
+<link rel="stylesheet" href="style.css">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🏔️</text></svg>">
+<script type="importmap">
+{
+  "imports": {
+    "three": "./vendor/three.module.js",
+    "three/addons/controls/OrbitControls.js": "./vendor/OrbitControls.js"
+  }
+}
+</script>
+</head>
+<body>
+<div id="viewport"></div>
+
+<!-- Top bar -->
+<header id="topbar">
+  <button id="btn-menu" class="icon-btn" title="Menu">☰</button>
+  <button id="map-name" title="Rename map">Untitled Map</button>
+  <div class="spacer"></div>
+  <button id="btn-undo" class="icon-btn" title="Undo" disabled>↩</button>
+  <button id="btn-redo" class="icon-btn" title="Redo" disabled>↪</button>
+  <button id="btn-zones" class="icon-btn" title="Toggle zone overlay">🟪</button>
+</header>
+
+<!-- Contextual panel (brush sliders / prop palette / selection controls) -->
+<div id="context-panel">
+
+  <div id="brush-controls" class="ctx hidden">
+    <label>Size
+      <input id="brush-size" type="range" min="2" max="40" step="1" value="12">
+    </label>
+    <label>Strength
+      <input id="brush-strength" type="range" min="1" max="100" step="1" value="40">
+    </label>
+  </div>
+
+  <div id="prop-palette" class="ctx hidden">
+    <button class="prop-chip" data-prop="pine">🌲 Pine</button>
+    <button class="prop-chip" data-prop="tree">🌳 Tree</button>
+    <button class="prop-chip" data-prop="rock">🪨 Rock</button>
+    <button class="prop-chip" data-prop="crate">📦 Crate</button>
+    <button class="prop-chip" data-prop="container">🚛 Container</button>
+    <button class="prop-chip" data-prop="barrel">🛢️ Barrel</button>
+    <button class="prop-chip" data-prop="platform">🛗 Platform</button>
+  </div>
+
+  <div id="selection-controls" class="ctx hidden">
+    <label>Rotate
+      <input id="sel-rot" type="range" min="0" max="360" step="1" value="0">
+    </label>
+    <label>Scale
+      <input id="sel-scale" type="range" min="40" max="300" step="1" value="100">
+    </label>
+    <button id="sel-dup" class="mini-btn">Copy</button>
+    <button id="sel-del" class="mini-btn danger">Delete</button>
+  </div>
+</div>
+
+<!-- Bottom toolbar -->
+<nav id="toolbar">
+  <button class="tool" data-tool="orbit"  title="Camera">🎥<span>Camera</span></button>
+  <button class="tool" data-tool="raise"  title="Raise terrain">⬆️<span>Raise</span></button>
+  <button class="tool" data-tool="lower"  title="Lower terrain">⬇️<span>Lower</span></button>
+  <button class="tool" data-tool="smooth" title="Smooth terrain">🌊<span>Smooth</span></button>
+  <button class="tool" data-tool="flatten" title="Flatten terrain">🏗️<span>Flatten</span></button>
+  <button class="tool" data-tool="props"  title="Place props">🌲<span>Props</span></button>
+</nav>
+
+<!-- Slide-in menu -->
+<div id="menu-scrim" class="hidden"></div>
+<aside id="menu" class="hidden">
+  <h2>Too Many Snipers <span class="sub">Map Editor</span></h2>
+
+  <section>
+    <h3>Map</h3>
+    <div class="row">
+      <button id="menu-new" class="wide-btn">＋ New Map</button>
+      <button id="menu-save" class="wide-btn">💾 Save</button>
+    </div>
+    <div id="map-list"></div>
+  </section>
+
+  <section>
+    <h3>Terrain</h3>
+    <label class="field">Shape
+      <select id="set-shape">
+        <option value="square">Square</option>
+        <option value="rectangle">Rectangle</option>
+        <option value="circle">Circle</option>
+      </select>
+    </label>
+    <label class="field">Size <span id="set-size-val">140</span>m
+      <input id="set-size" type="range" min="80" max="240" step="10" value="140">
+    </label>
+    <button id="set-rebuild" class="wide-btn warn">Apply shape/size (resets terrain)</button>
+  </section>
+
+  <section>
+    <h3>Sides &amp; spawns</h3>
+    <label class="field">Split direction
+      <select id="set-axis">
+        <option value="x">East / West (wall runs north–south)</option>
+        <option value="z">North / South (wall runs east–west)</option>
+      </select>
+    </label>
+    <p class="hint">Drag the red &amp; blue flags in Props mode to set spawn points. Each flag stays on its own side.</p>
+  </section>
+
+  <section>
+    <h3>Files</h3>
+    <div class="row">
+      <button id="menu-export" class="wide-btn">⬇ Export .json</button>
+      <button id="menu-share" class="wide-btn">📤 Share</button>
+    </div>
+    <div class="row">
+      <button id="menu-import" class="wide-btn">⬆ Import .json</button>
+      <input id="import-file" type="file" accept=".json,application/json" hidden>
+    </div>
+  </section>
+
+  <section>
+    <h3>GitHub sync</h3>
+    <p class="hint">Optional: commit maps straight to the repo's <code>maps/</code> folder. Create a fine-grained token with <b>Contents: read &amp; write</b> for this repo only.</p>
+    <label class="field">Repo
+      <input id="gh-repo" type="text" placeholder="owner/repo" autocapitalize="off" autocorrect="off">
+    </label>
+    <label class="field">Branch
+      <input id="gh-branch" type="text" placeholder="main" autocapitalize="off" autocorrect="off">
+    </label>
+    <label class="field">Token
+      <input id="gh-token" type="password" placeholder="github_pat_…">
+    </label>
+    <button id="menu-push" class="wide-btn">☁ Commit map to GitHub</button>
+  </section>
+</aside>
+
+<div id="toast" class="hidden"></div>
+
+<script type="module" src="js/app.js"></script>
+</body>
+</html>
