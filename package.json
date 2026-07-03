@@ -1,0 +1,12 @@
+{
+  "name": "too-many-snipers",
+  "version": "0.1.0",
+  "description": "Low-poly 1v1 hide-and-snipe duel. Post Wheelhouse.",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "ws": "^8.18.0"
+  }
+}
