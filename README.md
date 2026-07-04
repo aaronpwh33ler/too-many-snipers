@@ -444,7 +444,9 @@ multiplayer peers build identical geometry.
   "mapId": "canyon",          // selects CFG: slope shape + palette + sky + water + fog
   "seed": 424242,             // drives the terrain height field & noise
   // OPTIONAL — arena footprint. Omit for the stock full-size rectangle.
-  "arena": { "shape": "circle", "scale": 0.6 },   // rectangle | square | circle; scale 0.4–1
+  // base: "valley" (stock ravine, default) or "flat" (blank sculpting
+  // canvas at grass level with boundary rims — dig to reach water).
+  "arena": { "shape": "circle", "scale": 0.6, "base": "flat" },
   // OPTIONAL — sculpted terrain: a coarse height-delta grid (~5 m cells)
   // over the playable area, painted with the editor's ⛰️ Terrain tool.
   // getHeight() adds it, so sightlines/exposure/movement all respect it.

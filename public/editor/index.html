@@ -105,6 +105,12 @@
         <button id="btn-roll" class="wide-btn" style="flex:0 0 auto;">🎲 Roll</button>
       </div>
     </label>
+    <label class="field">Base terrain
+      <select id="set-base">
+        <option value="valley">Valley — the classic ravine</option>
+        <option value="flat">Flat — blank sculpting canvas</option>
+      </select>
+    </label>
     <label class="field">Arena shape
       <select id="set-shape">
         <option value="rectangle">Rectangle (classic, longest sightlines)</option>
@@ -167,6 +173,29 @@
     <button id="menu-push" class="wide-btn">☁ Commit map to GitHub</button>
   </section>
 </aside>
+
+<!-- New-map template picker -->
+<div id="tpl-scrim" class="hidden"></div>
+<div id="tpl-modal" class="hidden">
+  <h3>New map — pick a template</h3>
+  <button class="tpl" data-tpl="valley">
+    <span class="tpl-icon">🏞</span>
+    <span class="tpl-info"><b>Valley</b>Classic ravine duel — the stock full-size battlefield, ready for props.</span>
+  </button>
+  <button class="tpl" data-tpl="rectangle">
+    <span class="tpl-icon">▭</span>
+    <span class="tpl-info"><b>Flat rectangle</b>Blank canvas walled by mountains. Sculpt everything yourself — dig deep to hit water.</span>
+  </button>
+  <button class="tpl" data-tpl="square">
+    <span class="tpl-icon">⬜</span>
+    <span class="tpl-info"><b>Flat square</b>Blank square canvas, same idea with an even footprint.</span>
+  </button>
+  <button class="tpl" data-tpl="circle">
+    <span class="tpl-icon">⭕</span>
+    <span class="tpl-info"><b>Flat circle</b>Crater canvas inside a mountain ring.</span>
+  </button>
+  <button id="tpl-cancel" class="mini-btn">Cancel</button>
+</div>
 
 <div id="toast" class="hidden"></div>
 
