@@ -2,7 +2,7 @@
 // first-person controls, scoped shooting, glints, HUD, and bot/network glue.
 
 import * as THREE from 'three';
-import { buildWorld, MAP } from './world.js';
+import { buildWorld } from './world.js';
 import { buildSoldier, buildGun, POSE_HEIGHTS, GUNS, CHAR_COLORS, charById } from './soldier.js';
 import { Bot } from './bot.js';
 import * as sfx from './audio.js';
@@ -168,11 +168,12 @@ export class Game {
     this.teamGroup = new THREE.Group();
     this.stormMats = [];
 
-    const lo = this.sideSign * MAP.hideMinX;
-    const hi = this.sideSign * MAP.hideMaxX;
+    const m = this.world.map;
+    const lo = this.sideSign * m.hideMinX;
+    const hi = this.sideSign * m.hideMaxX;
     const cx = (lo + hi) / 2;
     const spanX = Math.abs(hi - lo);
-    const spanZ = MAP.hideDepth * 2;
+    const spanZ = m.hideDepth * 2;
     const H = 130, CY = 38; // tall enough to crest the canyon wall
 
     // Energy-field texture: translucent purple with brighter vertical streaks.
@@ -210,7 +211,7 @@ export class Game {
       this.teamGroup.add(wall);
     }
     // Side walls.
-    for (const z of [-MAP.hideDepth, MAP.hideDepth]) {
+    for (const z of [-m.hideDepth, m.hideDepth]) {
       const wall = new THREE.Mesh(new THREE.PlaneGeometry(spanX, H), stormMat(Math.round(spanX / 14)));
       wall.position.set(cx, CY, z);
       this.teamGroup.add(wall);
@@ -734,10 +735,11 @@ export class Game {
         this.me.feet.x += (-sin * fwd + cos * strafe) * speed * dt;
         this.me.feet.z += (-cos * fwd - sin * strafe) * speed * dt;
       }
-      const lo = this.sideSign > 0 ? MAP.hideMinX : -MAP.hideMaxX;
-      const hi = this.sideSign > 0 ? MAP.hideMaxX : -MAP.hideMinX;
+      const m = this.world.map;
+      const lo = this.sideSign > 0 ? m.hideMinX : -m.hideMaxX;
+      const hi = this.sideSign > 0 ? m.hideMaxX : -m.hideMinX;
       this.me.feet.x = THREE.MathUtils.clamp(this.me.feet.x, lo, hi);
-      this.me.feet.z = THREE.MathUtils.clamp(this.me.feet.z, -MAP.hideDepth, MAP.hideDepth);
+      this.me.feet.z = THREE.MathUtils.clamp(this.me.feet.z, -m.hideDepth, m.hideDepth);
       this.world.resolveCollisions(this.me.feet, 0.6, this.me.feet.y);
 
       // Gravity + jump. Props are standable: land on crates, rocks, cars,
@@ -933,7 +935,7 @@ export class Game {
 
     // HUD compass arrow toward the enemy zone (hide/countdown only).
     if (this.phase === 'hide' || this.phase === 'countdown') {
-      const ex = -this.sideSign * (MAP.hideMinX + MAP.hideMaxX) / 2;
+      const ex = -this.sideSign * (this.world.map.hideMinX + this.world.map.hideMaxX) / 2;
       const bearing = Math.atan2(-(ex - this.me.feet.x), -(0 - this.me.feet.z));
       const deg = -(bearing - this.me.yaw) * 180 / Math.PI;
       $('enemyDirArrow').style.transform = `rotate(${deg.toFixed(1)}deg)`;

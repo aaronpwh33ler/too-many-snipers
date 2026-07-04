@@ -443,6 +443,12 @@ multiplayer peers build identical geometry.
   "name": "Twin Pines",       // shown in the CUSTOM MAPS menu
   "mapId": "canyon",          // selects CFG: slope shape + palette + sky + water + fog
   "seed": 424242,             // drives the terrain height field & noise
+  // OPTIONAL — arena footprint. Omit for the stock full-size rectangle.
+  "arena": { "shape": "circle", "scale": 0.6 },   // rectangle | square | circle; scale 0.4–1
+  // OPTIONAL — sculpted terrain: a coarse height-delta grid (~5 m cells)
+  // over the playable area, painted with the editor's ⛰️ Terrain tool.
+  // getHeight() adds it, so sightlines/exposure/movement all respect it.
+  "heightOffsets": { "cols": 60, "rows": 82, "data": [0, 0.25, "…"] },
   "props": [
     // Ground Y is derived from getHeight(x,z) at load — never authored.
     // rot = Y rotation (radians), scale = uniform, v = uint32 variant seed.
@@ -547,16 +553,17 @@ Also respect the **collider semantics** (§6) in the UI: show which props stop
 bullets vs. only sightlines, and which are climbable (solid, `top` above terrain),
 so the level designer can reason about high ground.
 
-### Going further — editable terrain
+### Going further — editable terrain (✅ implemented)
 
-If you want to sculpt the ground itself (not just props), replace the analytic
-`getHeight` with a sampled heightmap: bake the current `getHeight` into a grid,
-let the editor paint offsets, and store the grid in the level file. Everything
-downstream (`losClear`'s height march, `supportHeight`, `exposureCount`) already
-calls `getHeight`, so they keep working if you keep the concave-up, no-dips
-guarantee — break that and terrain starts hiding players, which the whole exposure
-system assumes can't happen. This is a bigger change; the prop-placement path
-above is where to start.
+Authored levels can sculpt the ground: `getHeight` = the analytic base formula
+plus a bilinear sample of the level's `heightOffsets` grid, exactly the
+offset-heightmap approach sketched here originally. Arena `shape`/`scale` also
+reshape the base formula (smaller sampled footprint + square/circle boundary
+rims), and all playable extents moved onto the per-world `world.map` object.
+One consequence to respect: sculpted hollows CAN hide players now, which the
+stock formula made impossible — the lock-in rule (`exposureCount ≥ 2`) still
+catches campers in them, but a mostly-invisible pocket is bad map design, so
+the editor's 🔎 check flags them and map authors should fix what it finds.
 
 ---
 
