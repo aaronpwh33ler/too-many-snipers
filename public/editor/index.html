@@ -34,6 +34,21 @@
 <!-- Contextual panel -->
 <div id="context-panel">
 
+  <div id="brush-controls" class="ctx hidden">
+    <div class="brush-modes">
+      <button class="mode-chip active" data-mode="raise">⬆ Raise</button>
+      <button class="mode-chip" data-mode="lower">⬇ Lower</button>
+      <button class="mode-chip" data-mode="smooth">🌊 Smooth</button>
+      <button class="mode-chip" data-mode="flatten">🏗 Flatten</button>
+    </div>
+    <label>Size
+      <input id="brush-size" type="range" min="4" max="36" step="1" value="14">
+    </label>
+    <label>Strength
+      <input id="brush-strength" type="range" min="5" max="100" step="5" value="40">
+    </label>
+  </div>
+
   <div id="prop-palette" class="ctx hidden">
     <div id="palette-strip"></div>
   </div>
@@ -59,6 +74,7 @@
 <!-- Bottom toolbar -->
 <nav id="toolbar">
   <button class="tool active" data-tool="orbit" title="Camera">🎥<span>Camera</span></button>
+  <button class="tool" data-tool="terrain" title="Sculpt terrain">⛰️<span>Terrain</span></button>
   <button class="tool" data-tool="props"  title="Place & edit props">📦<span>Props</span></button>
   <button class="tool" data-tool="spawns" title="Spawn points">🚩<span>Spawns</span></button>
 </nav>
@@ -89,9 +105,20 @@
         <button id="btn-roll" class="wide-btn" style="flex:0 0 auto;">🎲 Roll</button>
       </div>
     </label>
-    <p class="hint">Terrain is generated from biome + seed (props stay put and
-    re-snap to the new ground). The two halves always slope down toward the
-    middle — cover comes from props, not hills.</p>
+    <label class="field">Arena shape
+      <select id="set-shape">
+        <option value="rectangle">Rectangle (classic, longest sightlines)</option>
+        <option value="square">Square</option>
+        <option value="circle">Circle (mountain ring)</option>
+      </select>
+    </label>
+    <label class="field">Arena size <span id="set-scale-val">100</span>%
+      <input id="set-scale" type="range" min="40" max="100" step="5" value="100">
+    </label>
+    <p class="hint">Base terrain comes from biome + seed; the ⛰️ Terrain tool
+    sculpts on top of it and saves with the map. Changing shape or size resets
+    sculpting (props stay and re-snap). Heads-up: dug-out hollows can hide
+    players — run 🔎 after sculpting.</p>
   </section>
 
   <section>
