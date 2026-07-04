@@ -65,10 +65,14 @@ export function buildWorld(seed, mapId = 'canyon', level = null) {
   // instead of the module-level MAP constants.
   const shape = (level && level.arena && level.arena.shape) || 'rectangle';
   const s = THREE.MathUtils.clamp((level && level.arena && level.arena.scale) || 1, 0.4, 1);
+  // base 'valley' = the stock ravine formula; 'flat' = a blank sculpting
+  // canvas at grass level with boundary rims (dig ~13 units to hit water).
+  const base = (level && level.arena && level.arena.base) === 'flat' ? 'flat' : 'valley';
   const zRatio = shape === 'rectangle' ? 1 : MAP.halfWidth / MAP.halfDepth; // square/circle: depth = width
   const map = {
     shape,
     scale: s,
+    base,
     halfWidth: MAP.halfWidth * s,
     halfDepth: MAP.halfDepth * zRatio * s,
     hideMinX: MAP.hideMinX * s,
@@ -108,6 +112,21 @@ export function buildWorld(seed, mapId = 'canyon', level = null) {
   // The stock height formula in full-size coordinates; smaller arenas
   // sample it scaled so the ravine and rims compress proportionally.
   function baseHeight(wx, wz) {
+    if (base === 'flat') {
+      // Blank canvas: near-level ground with a hint of texture, walled in
+      // by rim mountains that follow the arena footprint.
+      let h = 2 * s + (fbm(wx / 18 + 40, wz / 18 + 40, 2) - 0.5) * 0.9 * s;
+      const rimN = 0.75 + 0.5 * fbm(wx / 42 + 9, wz / 42 + 9, 3);
+      if (shape === 'circle') {
+        const r = Math.hypot(wx, wz);
+        h += THREE.MathUtils.smoothstep(r, map.halfWidth * 0.96, map.halfWidth * 1.5) * 32 * s * rimN;
+      } else {
+        const rimX = THREE.MathUtils.smoothstep(Math.abs(wx), map.halfWidth * 0.94, map.halfWidth * 1.5);
+        const rimZ = THREE.MathUtils.smoothstep(Math.abs(wz), map.halfDepth * 0.94, map.halfDepth * 1.5);
+        h += Math.max(rimX, rimZ) * 32 * s * rimN;
+      }
+      return h;
+    }
     const x = wx / s, z = wz / s;
     // the middle strip S-curves out of sight beyond the playable area
     const env = 10 + 110 * THREE.MathUtils.smoothstep(Math.abs(z), 145, 290);

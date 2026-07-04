@@ -74,16 +74,26 @@ scene.add(brushRing);
 let level = null;
 let dirtyTimer = null;
 
-function defaultLevel() {
+// New-map templates: valley = the stock ravine; the rest are flat sculpting
+// canvases (smaller by default — easier to fill from scratch).
+const TEMPLATES = {
+  valley:    { name: 'Valley Duel',   arena: { shape: 'rectangle', scale: 1,   base: 'valley' } },
+  rectangle: { name: 'Blank Range',   arena: { shape: 'rectangle', scale: 0.7, base: 'flat' } },
+  square:    { name: 'Blank Square',  arena: { shape: 'square',    scale: 0.7, base: 'flat' } },
+  circle:    { name: 'Blank Crater',  arena: { shape: 'circle',    scale: 0.7, base: 'flat' } },
+};
+
+function defaultLevel(tplKey = 'valley') {
+  const tpl = TEMPLATES[tplKey] || TEMPLATES.valley;
   const now = new Date().toISOString();
   return {
     format: LEVEL_FORMAT,
     version: 1,
     id: uid(),
-    name: 'Untitled Map',
+    name: tpl.name,
     mapId: 'canyon',
     seed: (Math.random() * 1e9) | 0,
-    arena: { shape: 'rectangle', scale: 1 },
+    arena: { ...tpl.arena },
     createdAt: now,
     updatedAt: now,
     props: [],
@@ -95,7 +105,7 @@ function defaultLevel() {
 // level object. Called before every save/export/rebuild.
 function syncDerived() {
   if (!world) return;
-  level.arena = { shape: world.map.shape, scale: world.map.scale };
+  level.arena = { shape: world.map.shape, scale: world.map.scale, base: world.map.base };
   let sculpted = false;
   for (let i = 0; i < world.offsets.length; i++) {
     if (Math.abs(world.offsets[i]) > 0.01) { sculpted = true; break; }
@@ -467,7 +477,8 @@ function applyLevel(l) {
   if (!level.spawns) level.spawns = { A: [], B: [] };
   level.spawns.A = level.spawns.A || [];
   level.spawns.B = level.spawns.B || [];
-  if (!level.arena) level.arena = { shape: 'rectangle', scale: 1 };
+  if (!level.arena) level.arena = { shape: 'rectangle', scale: 1, base: 'valley' };
+  if (!level.arena.base) level.arena.base = 'valley';
   rebuildTerrain();
   rebuildAllProps();
   rebuildSpawnFlags();
@@ -940,6 +951,7 @@ function syncUiFromLevel() {
   document.getElementById('map-name').textContent = level.name;
   document.getElementById('set-biome').value = level.mapId;
   document.getElementById('set-seed').value = String(level.seed);
+  document.getElementById('set-base').value = level.arena.base || 'valley';
   document.getElementById('set-shape').value = level.arena.shape;
   document.getElementById('set-scale').value = Math.round(level.arena.scale * 100);
   document.getElementById('set-scale-val').textContent = Math.round(level.arena.scale * 100);
@@ -973,11 +985,13 @@ document.getElementById('btn-roll').addEventListener('click', () => {
 // the undo history that captured it) resets.
 function applyArena() {
   const shape = document.getElementById('set-shape').value;
+  const base = document.getElementById('set-base').value;
   const scale = +document.getElementById('set-scale').value / 100;
   document.getElementById('set-scale-val').textContent = Math.round(scale * 100);
-  if (shape === world.map.shape && Math.abs(scale - world.map.scale) < 1e-6) return;
+  if (shape === world.map.shape && base === world.map.base &&
+      Math.abs(scale - world.map.scale) < 1e-6) return;
   const hadSculpt = world.offsets.some(v => Math.abs(v) > 0.01);
-  level.arena = { shape, scale };
+  level.arena = { shape, scale, base };
   delete level.heightOffsets;
   rebuildTerrain();
   fitCamera();
@@ -988,6 +1002,7 @@ function applyArena() {
   toast(hadSculpt ? 'Arena updated — sculpting reset (props kept)' : 'Arena updated');
 }
 document.getElementById('set-shape').addEventListener('change', applyArena);
+document.getElementById('set-base').addEventListener('change', applyArena);
 document.getElementById('set-scale').addEventListener('change', applyArena);
 document.getElementById('set-scale').addEventListener('input', (e) => {
   document.getElementById('set-scale-val').textContent = e.target.value;
@@ -1065,13 +1080,29 @@ function renderMapList() {
   }
 }
 
+// New map: pick a template first.
+const tplModal = document.getElementById('tpl-modal');
+const tplScrim = document.getElementById('tpl-scrim');
+function closeTplModal() {
+  tplModal.classList.add('hidden');
+  tplScrim.classList.add('hidden');
+}
 document.getElementById('menu-new').addEventListener('click', () => {
-  saveCurrent();
-  applyLevel(defaultLevel());
-  saveCurrent();
-  renderMapList();
-  toast('New map created');
+  closeMenu();
+  tplModal.classList.remove('hidden');
+  tplScrim.classList.remove('hidden');
 });
+tplScrim.addEventListener('click', closeTplModal);
+document.getElementById('tpl-cancel').addEventListener('click', closeTplModal);
+document.querySelectorAll('#tpl-modal .tpl').forEach(btn =>
+  btn.addEventListener('click', () => {
+    closeTplModal();
+    saveCurrent();
+    applyLevel(defaultLevel(btn.dataset.tpl));
+    saveCurrent();
+    renderMapList();
+    toast('New map: ' + level.name + ' — rename it by tapping the title');
+  }));
 
 document.getElementById('menu-save').addEventListener('click', () => {
   saveCurrent(true);
