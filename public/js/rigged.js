@@ -8,7 +8,7 @@ import * as SkeletonUtils from '../lib/SkeletonUtils.js';
 import { buildGun } from './soldier.js';
 
 // Character GLBs available in /assets — add ids here as Aaron delivers them.
-const CHARACTER_IDS = ['ghillie', 'arctic', 'cowboy', 'woodland', 'urban', 'overcast', 'desert'];
+const CHARACTER_IDS = ['ghillie', 'arctic', 'cowboy', 'woodland', 'urban', 'overcast', 'desert', 'nighthawk', 'ironworks'];
 const charAssets = {}; // id -> { gltf, normScale }
 let loadPromise = null;
 
