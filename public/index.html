@@ -4,13 +4,17 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Too Many Snipers</title>
-<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🎯</text></svg>">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Oswald:wght@400;500;600&display=swap" rel="stylesheet">
 <style>
   :root {
     --accent: #e8a33d;
+    --accent-hi: #f2b95c;
     --danger: #e04a3a;
     --ok: #7ec850;
     --panel: rgba(14, 18, 14, 0.88);
+    --menu-font: 'Oswald', 'Bebas Neue', 'Arial Narrow', 'Helvetica Neue', sans-serif;
   }
   * { margin: 0; padding: 0; box-sizing: border-box; }
   html, body { width: 100%; height: 100%; overflow: hidden; background: #0b0e0b; }
@@ -20,51 +24,84 @@
   .overlay { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; z-index: 20; }
   .hidden { display: none !important; }
 
-  /* ---------- Menu ---------- */
-  #menu { background: radial-gradient(ellipse at 50% 30%, #1c241a 0%, #0b0e0b 75%); flex-direction: column; }
-  #menu h1 {
-    font-size: clamp(42px, 7vw, 84px); font-weight: 800; letter-spacing: 0.06em;
-    color: var(--accent); text-transform: uppercase; text-shadow: 0 4px 0 #00000088;
+  /* ---------- Main menu (fixed 1600x900 stage, scaled to fit) ---------- */
+  #menu {
+    background: radial-gradient(120% 90% at 72% 55%, #232b1d 0%, #171d12 45%, #0d110b 100%);
+    font-family: var(--menu-font); color: #cfd6c4; overflow: hidden;
   }
-  #menu .sub { margin: 6px 0 40px; color: #9aa08e; letter-spacing: 0.3em; text-transform: uppercase; font-size: 13px; }
-  #menuRow { display: flex; gap: 18px; align-items: stretch; justify-content: center; flex-wrap: wrap; }
-  .menu-card { background: var(--panel); border: 1px solid #2c352a; border-radius: 10px; padding: 28px 34px; width: 380px; }
-  #loadoutCard { width: 340px; padding: 18px 22px; display: flex; flex-direction: column; }
-  .loadout-title { font-size: 12px; letter-spacing: 0.3em; text-transform: uppercase; color: #9aa08e; margin-bottom: 10px; text-align: center; }
-  #previewCanvas {
-    width: 100%; height: 280px; border-radius: 8px; display: block;
-    background: radial-gradient(ellipse at 50% 85%, #26301f 0%, #12160f 80%);
-    border: 1px solid #2c352a;
+  #menuVignette { position: absolute; inset: 0; pointer-events: none; z-index: 4;
+    background: radial-gradient(90% 80% at 50% 50%, rgba(0,0,0,0) 55%, rgba(0,0,0,0.55) 100%); }
+  #stage {
+    position: absolute; left: 50%; top: 50%; width: 1600px; height: 900px;
+    transform: translate(-50%, -50%) scale(1); transform-origin: center center;
   }
-  .sel-label { font-size: 10px; letter-spacing: 0.28em; text-transform: uppercase; color: #9aa08e; margin: 12px 0 4px; }
-  .sel-row { display: flex; align-items: center; gap: 10px; }
-  .sel-row button {
-    width: 40px; min-width: 40px; padding: 6px 0; font-size: 20px; font-weight: 700; cursor: pointer;
-    background: #232b20; color: #e8e6df; border: 1px solid #3a4536; border-radius: 6px; font-family: inherit;
+  @keyframes tmsFloat { 0%,100% { transform: translateY(0); } 50% { transform: translateY(-8px); } }
+
+  /* title */
+  #titleBlock { position: absolute; top: 44px; left: 56px; z-index: 3; }
+  #titleArt { width: 380px; display: block; filter: drop-shadow(0 4px 12px rgba(0,0,0,0.5)); }
+  #titleSub { font-size: 13px; letter-spacing: 0.42em; color: #8b957c; text-transform: uppercase; padding-left: 10px; margin-top: 6px; }
+
+  /* character showcase, right */
+  #showcase { position: absolute; right: 120px; bottom: 96px; display: flex; flex-direction: column; align-items: center; z-index: 2; }
+  #previewWrap { position: relative; width: 400px; height: 520px; }
+  #previewShadow { position: absolute; left: 50%; bottom: 4px; width: 300px; height: 54px; transform: translateX(-50%);
+    background: radial-gradient(50% 50% at 50% 50%, rgba(0,0,0,0.55), rgba(0,0,0,0)); border-radius: 50%; }
+  #previewCanvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+  .picker { display: grid; grid-template-columns: 52px 232px 52px; align-items: center; gap: 8px; }
+  .picker + .picker { margin-top: 10px; }
+  .picker button {
+    height: 44px; background: rgba(255,255,255,0.04); border: 1px solid rgba(255,255,255,0.12);
+    border-radius: 6px; color: #cfd6c4; font-size: 18px; cursor: pointer; font-family: var(--menu-font); transition: background .12s;
   }
-  .sel-row button:hover { background: var(--accent); color: #14170f; }
-  .sel-info { flex: 1; min-height: 44px; }
-  .sel-name { font-size: 16px; font-weight: 800; letter-spacing: 0.15em; color: var(--accent); }
-  .menu-card button {
-    display: block; width: 100%; margin: 8px 0; padding: 13px; font-size: 17px; font-weight: 700;
-    font-family: inherit; letter-spacing: 0.08em; text-transform: uppercase; cursor: pointer;
-    background: #232b20; color: #e8e6df; border: 1px solid #3a4536; border-radius: 6px; transition: all .12s;
+  .picker button:hover { background: rgba(255,255,255,0.14); }
+  .picker .lbl { font-size: 11px; letter-spacing: 0.3em; color: #7d876e; text-transform: uppercase; }
+  .picker .val { font-size: 21px; font-weight: 600; letter-spacing: 0.12em; color: var(--accent); text-transform: uppercase; line-height: 1.15; }
+  .picker .mid { text-align: center; }
+  #gunDesc { font-size: 13px; color: #7d876e; margin-top: 8px; letter-spacing: 0.04em; text-align: center; min-height: 18px; }
+
+  /* menu column, bottom-left */
+  #menuCol { position: absolute; left: 56px; bottom: 92px; display: flex; flex-direction: column; z-index: 3; width: 430px; }
+  .menu-btn {
+    display: block; text-align: left; width: 100%; background: rgba(255,255,255,0.03);
+    border: none; border-left: 3px solid rgba(255,255,255,0.1); padding: 11px 16px;
+    font-family: var(--menu-font); font-size: 24px; font-weight: 500; letter-spacing: 0.14em;
+    text-transform: uppercase; color: #b9c1aa; cursor: pointer; transition: all .12s;
   }
-  .menu-card button:hover { background: var(--accent); color: #14170f; border-color: var(--accent); }
-  .menu-card button.primary { background: var(--accent); color: #14170f; border-color: var(--accent); }
-  .menu-card button.primary:hover { background: #ffc060; }
-  .row { display: flex; gap: 10px; align-items: center; justify-content: space-between; margin: 12px 0 4px; }
-  .row label { font-size: 12px; letter-spacing: 0.15em; text-transform: uppercase; color: #9aa08e; }
-  .row select, .row input {
-    font-family: inherit; font-size: 15px; padding: 7px 10px; background: #161b14; color: #e8e6df;
-    border: 1px solid #3a4536; border-radius: 5px; outline: none;
+  .menu-btn:hover { background: rgba(255,255,255,0.1); color: #fff; }
+  .menu-btn.active { background: rgba(232,163,61,0.14); border-left-color: var(--accent); color: #fff; }
+  .subpanel { display: flex; flex-direction: column; gap: 12px; padding: 14px 16px 18px 19px;
+    background: rgba(0,0,0,0.35); border-left: 3px solid rgba(232,163,61,0.4); }
+  .primary-btn {
+    height: 46px; background: var(--accent); border: none; border-radius: 5px; font-family: var(--menu-font);
+    font-size: 16px; font-weight: 600; letter-spacing: 0.18em; text-transform: uppercase; color: #1a1508; cursor: pointer; transition: background .12s;
   }
-  .row input { width: 120px; text-transform: uppercase; letter-spacing: 0.3em; text-align: center; }
-  #hostInfo { text-align: center; margin-top: 14px; }
-  #roomCode { font-size: 44px; letter-spacing: 0.35em; color: var(--accent); font-weight: 800; margin: 6px 0; }
-  .small { font-size: 12px; color: #9aa08e; line-height: 1.5; }
-  #netStatus { margin-top: 10px; font-size: 13px; color: #9aa08e; text-align: center; min-height: 18px; }
+  .primary-btn:hover { background: var(--accent-hi); }
+  .join-row { display: grid; grid-template-columns: 1fr auto; gap: 8px; align-items: center; }
+  .join-row input {
+    height: 42px; background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.15);
+    border-radius: 5px; color: #e8e2ce; font-family: var(--menu-font); font-size: 17px;
+    letter-spacing: 0.5em; text-align: center; text-transform: uppercase; outline: none;
+  }
+  .join-row button {
+    height: 44px; padding: 0 22px; background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.15);
+    border-radius: 5px; font-family: var(--menu-font); font-size: 14px; font-weight: 600; letter-spacing: 0.18em;
+    text-transform: uppercase; color: #cfd6c4; cursor: pointer; transition: all .12s;
+  }
+  .join-row button:hover { background: rgba(255,255,255,0.16); color: #fff; }
+  .settings { display: grid; grid-template-columns: 92px 1fr; gap: 10px; align-items: center;
+    font-size: 13px; letter-spacing: 0.2em; text-transform: uppercase; color: #7d876e; }
+  .settings select {
+    height: 36px; background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.15);
+    border-radius: 5px; color: #e8e2ce; font-family: var(--menu-font); font-size: 14px; padding: 0 10px; outline: none;
+  }
+  #hostInfo { text-align: center; padding: 8px 4px 2px; }
+  #roomCode { font-size: 40px; letter-spacing: 0.35em; color: var(--accent); font-weight: 600; margin: 4px 0; }
+  .small { font-size: 12px; color: #7d876e; line-height: 1.5; }
+  #netStatus { margin-top: 6px; font-size: 13px; color: #8b957c; min-height: 16px; letter-spacing: 0.05em; }
   #netStatus.err { color: var(--danger); }
+  #menuFooter { position: absolute; left: 56px; bottom: 36px; font-size: 12px; letter-spacing: 0.24em;
+    text-transform: uppercase; color: #5c644f; z-index: 3; }
 
   /* ---------- HUD ---------- */
   #hud { position: fixed; inset: 0; pointer-events: none; z-index: 10; }
@@ -150,72 +187,76 @@
 <body>
 
 <div id="menu" class="overlay">
-  <h1>Too Many Snipers</h1>
-  <div class="sub">One shot. One round. Don't get found.</div>
-  <div id="menuRow">
-  <div class="menu-card" id="loadoutCard">
-    <div class="loadout-title">Loadout</div>
-    <canvas id="previewCanvas"></canvas>
-    <div class="sel-label">Rifle</div>
-    <div class="sel-row">
-      <button id="gunPrev">&#8249;</button>
-      <div class="sel-info"><div class="sel-name" id="gunName"></div><div class="small" id="gunDesc"></div></div>
-      <button id="gunNext">&#8250;</button>
+  <div id="menuVignette"></div>
+  <div id="stage">
+
+    <div id="titleBlock">
+      <img id="titleArt" src="./assets/title.png" alt="Too Many Snipers">
     </div>
-    <div class="sel-label">Operative</div>
-    <div class="sel-row">
-      <button id="charPrev">&#8249;</button>
-      <div class="sel-info"><div class="sel-name" id="charName"></div><div class="small" id="charDesc"></div></div>
-      <button id="charNext">&#8250;</button>
+
+    <!-- character + rifle showcase, right -->
+    <div id="showcase">
+      <div id="previewWrap">
+        <div id="previewShadow"></div>
+        <canvas id="previewCanvas"></canvas>
+      </div>
+      <div class="picker">
+        <button id="charPrev">&#8249;</button>
+        <div class="mid"><div class="lbl">Operative</div><div class="val" id="charName">—</div></div>
+        <button id="charNext">&#8250;</button>
+      </div>
+      <div class="picker">
+        <button id="gunPrev">&#8249;</button>
+        <div class="mid"><div class="lbl">Rifle</div><div class="val" id="gunName">—</div></div>
+        <button id="gunNext">&#8250;</button>
+      </div>
+      <div class="small" id="gunDesc" style="display:none"></div>
+      <div class="small" id="charDesc" style="display:none"></div>
     </div>
-  </div>
-  <div class="menu-card">
-    <div id="menuMain">
-      <button id="btnBot" class="primary">Play vs Bot</button>
-      <button id="btnHost">Host — Play a Friend</button>
-      <div class="row">
-        <label>Join code</label>
-        <input id="joinCode" maxlength="4" placeholder="ABCD">
-        <button id="btnJoin" style="width:90px; margin:0;">Join</button>
+
+    <!-- mode menu, bottom-left -->
+    <div id="menuCol">
+      <button id="btnFriend" class="menu-btn">Play vs Friend</button>
+      <div id="panelFriend" class="subpanel hidden">
+        <button id="btnHost" class="primary-btn">Host Match</button>
+        <div class="join-row">
+          <input id="joinCode" maxlength="4" placeholder="Join Code">
+          <button id="btnJoin">Join</button>
+        </div>
+        <div class="settings">
+          <span>Map</span>
+          <select class="selMap"></select>
+          <span>First to</span>
+          <select class="selScore"></select>
+        </div>
+        <div id="hostInfo" class="hidden">
+          <div class="small">Send this code to your friend:</div>
+          <div id="roomCode">----</div>
+          <button id="btnCancelHost" class="join-row" style="width:100%;margin-top:8px">Cancel</button>
+        </div>
+        <div id="netStatus"></div>
       </div>
-      <div class="row">
-        <label>Map</label>
-        <select id="selMap">
-          <option value="canyon" selected>Canyon</option>
-          <option value="foundry">Foundry</option>
-          <option value="rooftops">Rooftops</option>
-          <option value="quarry">Quarry</option>
-        </select>
+
+      <button id="btnBotToggle" class="menu-btn">Play vs Bot</button>
+      <div id="panelBot" class="subpanel hidden">
+        <div class="settings">
+          <span>Difficulty</span>
+          <select id="selDiff">
+            <option value="easy">Easy</option>
+            <option value="normal" selected>Normal</option>
+            <option value="hard">Hard</option>
+          </select>
+          <span>Map</span>
+          <select class="selMap"></select>
+          <span>First to</span>
+          <select class="selScore"></select>
+        </div>
+        <button id="btnBotStart" class="primary-btn">Start Match</button>
       </div>
-      <div class="row">
-        <label>First to</label>
-        <select id="selScore">
-          <option value="3" selected>3 rounds</option>
-          <option value="5">5 rounds</option>
-          <option value="10">10 rounds</option>
-          <option value="33">33 rounds</option>
-        </select>
-      </div>
-      <div class="row">
-        <label>Bot difficulty</label>
-        <select id="selDiff">
-          <option value="easy">Easy</option>
-          <option value="normal" selected>Normal</option>
-          <option value="hard">Hard</option>
-        </select>
-      </div>
-      <div class="row" style="justify-content:center;">
-        <a href="editor/" style="color:#9fb6d8; font-size:13px; letter-spacing:.06em;">🛠 MAP EDITOR — build your own battlefield</a>
-      </div>
+
+      <button id="btnMapMaker" class="menu-btn">Map Maker</button>
     </div>
-    <div id="hostInfo" class="hidden">
-      <div class="small">Room code — send this to your friend:</div>
-      <div id="roomCode">----</div>
-      <div class="small">They open this same address on their computer,<br>type the code, and hit Join.</div>
-      <button id="btnCancelHost" style="margin-top:16px;">Cancel</button>
-    </div>
-    <div id="netStatus"></div>
-  </div>
+
   </div>
 </div>
 

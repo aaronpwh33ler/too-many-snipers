@@ -2,3 +2,11 @@ node_modules/
 .DS_Store
 npm-debug.log
 *.log
+
+# Raw AI-asset sources (Meshy/Mixamo downloads, Blender work files) — huge,
+# only the converted GLBs in public/assets ship.
+/characters/
+/props/
+/title/
+/image prompts/
+Context History/

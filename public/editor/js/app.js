@@ -8,7 +8,11 @@
 import * as THREE from 'three';
 import { OrbitControls } from '../vendor/OrbitControls.js';
 import { buildWorld, MAP_LIST, LEVEL_FORMAT } from '../../js/world.js';
-import { CATALOG } from '../../js/props-catalog.js';
+import { CATALOG, preloadPropModels } from '../../js/props-catalog.js';
+
+// Real prop models must be in before any CATALOG.make() call so placed props
+// look exactly like they will in-game (procedural fallback if a load fails).
+await preloadPropModels();
 import { mulberry32 } from '../../js/rng.js';
 import * as store from './storage.js';
 import { loadGithubConfig, saveGithubConfig, pushLevelToGithub } from './github.js';

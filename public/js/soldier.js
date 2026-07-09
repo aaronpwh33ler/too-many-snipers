@@ -13,20 +13,29 @@ export const POSE_HEIGHTS = {
 };
 
 export const GUNS = [
-  { id: 'shadow', name: 'SHADOW', desc: 'Matte-black tactical. The classic.', body: 0x26282b, stock: 0x1b1d1f, scope: 0x17181a, barrelLen: 0.7, suppressor: false },
-  { id: 'longbow', name: 'LONGBOW', desc: 'Olive drab with a long can on the end.', body: 0x4a5240, stock: 0x3c4434, scope: 0x30362a, barrelLen: 0.42, suppressor: true },
-  { id: 'dune', name: 'DUNE', desc: 'Desert chassis, coyote furniture.', body: 0x9a7f56, stock: 0x8a7048, scope: 0x6e5a3c, barrelLen: 0.72, suppressor: false },
-  { id: 'timber', name: 'TIMBER', desc: 'Walnut and blued steel. Grandpa knew best.', body: 0x2a2d31, stock: 0x6b4527, scope: 0x2a2d31, barrelLen: 0.76, suppressor: false },
+  { id: 'ghillie', name: 'GHILLIE', desc: 'Wrapped in burlap. The original.', body: 0x8a7048, stock: 0x6e5a3c, scope: 0x4a4438, barrelLen: 0.7, suppressor: false },
+  { id: 'woodland', name: 'WOODLAND', desc: 'Green-and-brown forest camo.', body: 0x4a5a38, stock: 0x3c4a30, scope: 0x2f3a26, barrelLen: 0.7, suppressor: false },
+  { id: 'desert', name: 'DESERT', desc: 'Sand camo for open country.', body: 0xb09a6a, stock: 0x9a8558, scope: 0x7d6c48, barrelLen: 0.7, suppressor: false },
+  { id: 'urban', name: 'URBAN', desc: 'Gray digital blocks.', body: 0x8a8d90, stock: 0x6e7174, scope: 0x54575a, barrelLen: 0.7, suppressor: false },
+  { id: 'overcast', name: 'OVERCAST', desc: 'Deep gray-green for bad weather.', body: 0x4a5248, stock: 0x3a423a, scope: 0x2c332c, barrelLen: 0.7, suppressor: false },
   { id: 'arctic', name: 'ARCTIC', desc: 'Whiteout finish for snowline work.', body: 0xd8dde2, stock: 0xbfc7ce, scope: 0x8f979e, barrelLen: 0.7, suppressor: false },
+  { id: 'nighthawk', name: 'NIGHTHAWK', desc: 'Matte black, teal trim.', body: 0x26282b, stock: 0x1b1d1f, scope: 0x17181a, barrelLen: 0.7, suppressor: false },
+  { id: 'ironworks', name: 'IRONWORKS', desc: 'Ember orange over rusted steel.', body: 0x9c4a2e, stock: 0x6e3a26, scope: 0x4a4448, barrelLen: 0.7, suppressor: false },
+  { id: 'cowboy', name: 'COWBOY', desc: 'Sun-bleached walnut and dust.', body: 0x8a6a3c, stock: 0x6b4527, scope: 0x3a3d40, barrelLen: 0.7, suppressor: false },
 ];
 
+// Operative skins. ids match the character GLBs in /assets (and the rifles);
+// skins without a delivered model yet render as the ghillie stand-in.
 export const CHAR_COLORS = [
-  { id: 'ghost', name: 'GHOST', desc: 'Classic blank. Sticks out — proudly.', color: 0xf0efe9 },
-  { id: 'shade', name: 'SHADE', desc: 'Charcoal. Hard to read in the shadows.', color: 0x33343a },
-  { id: 'moss', name: 'MOSS', desc: 'Olive. Practically part of the hillside.', color: 0x5d6b3a },
-  { id: 'clay', name: 'CLAY', desc: 'Canyon-rock red. At home on bare slopes.', color: 0x9c5a3c },
-  { id: 'sky', name: 'SKY', desc: 'Bright blue. A bold, findable choice.', color: 0x4f8fd6 },
-  { id: 'sun', name: 'SUN', desc: 'Amber. Golden hour, all hours.', color: 0xd9a43b },
+  { id: 'ghillie', name: 'GHILLIE', desc: 'Burlap-wrapped. The original.', color: 0x8a7d5a },
+  { id: 'woodland', name: 'WOODLAND', desc: 'Boonie hat and forest blotches.', color: 0x4a5a38 },
+  { id: 'desert', name: 'DESERT', desc: 'Tan kit, gaiter, ballistic shades.', color: 0xb09a6a },
+  { id: 'urban', name: 'URBAN', desc: 'Gray blocks, backward cap.', color: 0x8a8d90 },
+  { id: 'overcast', name: 'OVERCAST', desc: 'Watch cap and soot-gray kit.', color: 0x4a5248 },
+  { id: 'arctic', name: 'ARCTIC', desc: 'Fur-trimmed parka, goggles up.', color: 0xd8dde2 },
+  { id: 'nighthawk', name: 'NIGHTHAWK', desc: 'Matte black, teal trim.', color: 0x26282b },
+  { id: 'ironworks', name: 'IRONWORKS', desc: 'Rust-orange work jacket.', color: 0x9c4a2e },
+  { id: 'cowboy', name: 'COWBOY', desc: 'Duster, shemagh, and dust.', color: 0x8a6a3c },
 ];
 
 export const gunById = (id) => GUNS.find((g) => g.id === id) || GUNS[0];

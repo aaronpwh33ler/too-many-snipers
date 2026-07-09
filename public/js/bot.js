@@ -34,9 +34,14 @@ export class Bot {
     this.yaw = 0; this.pitch = 0;
     this.targetYaw = 0; this.targetPitch = 0;
     this.spot = null;
-    // Pick a stance for the round — mostly low-profile.
+    // Pick a stance for the round — varied, and never the same twice in a row.
     const roll = Math.random();
-    this.pose = roll < 0.4 ? 'prone' : roll < 0.8 ? 'crouch' : 'stand';
+    let pose = roll < 0.3 ? 'prone' : roll < 0.7 ? 'crouch' : 'stand';
+    if (pose === this.lastPose) {
+      pose = pose === 'crouch' ? (Math.random() < 0.5 ? 'stand' : 'prone') : 'crouch';
+    }
+    this.pose = pose;
+    this.lastPose = pose;
   }
 
   // Choose a hiding spot: sample candidates, keep ones that are findable

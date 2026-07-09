@@ -6,6 +6,61 @@
 // across multiplayer peers depends on it).
 
 import * as THREE from 'three';
+import { GLTFLoader } from '../lib/GLTFLoader.js';
+
+// ---------------- Real prop models (Meshy GLBs in /assets/props) ----------------
+// When a model is loaded, its builder returns a scaled clone instead of the
+// procedural placeholder. IMPORTANT: each builder draws the exact same rand()
+// sequence on both paths — multiplayer determinism depends on the call order.
+const MODEL_KEYS = ['pine', 'deadTree', 'cityTree', 'rock', 'rockCluster', 'crates', 'barrel', 'platform'];
+const propModels = {}; // key -> normalized template (grounded at y=0, centered)
+let propModelsPromise = null;
+
+export function preloadPropModels() {
+  if (!propModelsPromise) {
+    const loader = new GLTFLoader();
+    propModelsPromise = Promise.all(MODEL_KEYS.map((key) =>
+      loader.loadAsync(new URL(`../assets/props/${key}.glb`, import.meta.url).href).then((gltf) => {
+        const scene = gltf.scene;
+        scene.updateMatrixWorld(true);
+        scene.traverse((o) => {
+          if (o.isMesh) {
+            o.material.side = THREE.DoubleSide;
+            o.material.transparent = false;
+            o.material.opacity = 1;
+            o.material.depthWrite = true;
+          }
+        });
+        const box = new THREE.Box3().setFromObject(scene);
+        scene.position.x -= (box.min.x + box.max.x) / 2;
+        scene.position.z -= (box.min.z + box.max.z) / 2;
+        scene.position.y -= box.min.y; // ground at y = 0
+        const wrap = new THREE.Group();
+        wrap.add(scene);
+        wrap.userData.size = box.getSize(new THREE.Vector3());
+        propModels[key] = wrap;
+      }).catch((e) => console.warn('[props] model failed, using procedural:', key, e))
+    ));
+  }
+  return propModelsPromise;
+}
+
+export function propModelsReady() {
+  return Object.keys(propModels).length > 0;
+}
+
+// Scaled clone of a loaded model, or null → caller builds the procedural prop.
+function modelInstance(key, { height = null, width = null } = {}) {
+  const tpl = propModels[key];
+  if (!tpl) return null;
+  const inst = tpl.clone(true);
+  const size = tpl.userData.size;
+  let sc = 1;
+  if (height) sc = height / (size.y || 1);
+  else if (width) sc = width / (Math.max(size.x, size.z) || 1);
+  inst.scale.setScalar(sc);
+  return inst;
+}
 
 const lamb = (col) => new THREE.MeshLambertMaterial({ color: col, flatShading: true });
 const trunkMat = lamb(0x5a4632);
@@ -20,16 +75,24 @@ const carColors = [0x9c3d32, 0x3d5e8a, 0x8f9295, 0x3f4245, 0x7d7440].map((col) =
 const barrelColors = [0xc26a2e, 0x3a6ea8, 0x5d6b3a, 0x8a4438].map((col) => lamb(col));
 
 export function makePine(rand) {
-  const g = new THREE.Group();
+  // Draw the full random sequence first (identical on both paths).
   const h = 5 + rand() * 5;
+  const matIdx = (rand() * pineColors.length) | 0;
+  const tiers = 2 + ((rand() * 2) | 0);
+  const tierJit = [];
+  for (let t = 0; t < tiers; t++) tierJit.push(0.8 + rand() * 0.4);
+
+  const inst = modelInstance('pine', { height: 1.6 + h * 0.55 * ((tiers - 1) / tiers) + h * 0.5 });
+  if (inst) { const g = new THREE.Group(); g.add(inst); return g; }
+
+  const g = new THREE.Group();
   const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.5, 2.2, 5), trunkMat);
   trunk.position.y = 1.1;
   g.add(trunk);
-  const mat = pineColors[(rand() * pineColors.length) | 0];
-  const tiers = 2 + ((rand() * 2) | 0);
+  const mat = pineColors[matIdx];
   for (let t = 0; t < tiers; t++) {
     const frac = t / tiers;
-    const cone = new THREE.Mesh(new THREE.ConeGeometry((2.6 - frac * 1.3) * (0.8 + rand() * 0.4), h * 0.5, 6), mat);
+    const cone = new THREE.Mesh(new THREE.ConeGeometry((2.6 - frac * 1.3) * tierJit[t], h * 0.5, 6), mat);
     cone.position.y = 1.6 + frac * h * 0.55;
     g.add(cone);
   }
@@ -37,11 +100,16 @@ export function makePine(rand) {
 }
 
 export function makeDeadTree(rand) {
-  const g = new THREE.Group();
   const h = 3.5 + rand() * 2.5;
+  const lean = (rand() - 0.5) * 0.25;
+
+  const inst = modelInstance('deadTree', { height: h });
+  if (inst) { const g = new THREE.Group(); g.add(inst); return g; }
+
+  const g = new THREE.Group();
   const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.4, h, 5), trunkMat);
   trunk.position.y = h / 2;
-  trunk.rotation.z = (rand() - 0.5) * 0.25;
+  trunk.rotation.z = lean;
   g.add(trunk);
   const branch = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.14, h * 0.5, 4), trunkMat);
   branch.position.set(0.5, h * 0.65, 0);
@@ -51,11 +119,17 @@ export function makeDeadTree(rand) {
 }
 
 export function makeCityTree(rand) {
+  const blobR = 1.5 + rand() * 0.8;
+  const colIdx = (rand() * 3) | 0;
+
+  const inst = modelInstance('cityTree', { height: 3.1 + blobR });
+  if (inst) { const g = new THREE.Group(); g.add(inst); return g; }
+
   const g = new THREE.Group();
   const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.28, 2.4, 5), trunkMat);
   trunk.position.y = 1.2;
   g.add(trunk);
-  const blob = new THREE.Mesh(new THREE.IcosahedronGeometry(1.5 + rand() * 0.8, 0), pineColors[(rand() * 3) | 0]);
+  const blob = new THREE.Mesh(new THREE.IcosahedronGeometry(blobR, 0), pineColors[colIdx]);
   blob.position.y = 3.1;
   g.add(blob);
   return g;
@@ -63,8 +137,15 @@ export function makeCityTree(rand) {
 
 export function makeRock(rand) {
   const r = 0.9 + rand() * 2.1;
+  const squash = 0.55 + rand() * 0.5;
+
+  // Variant picked from r (already deterministic): small rocks use the
+  // cluster model, big ones the boulder.
+  const inst = modelInstance(r < 1.6 ? 'rockCluster' : 'rock', { width: r * 2 });
+  if (inst) { const g = new THREE.Group(); g.add(inst); return { g, r }; }
+
   const rock = new THREE.Mesh(new THREE.IcosahedronGeometry(r, 0), rockMat);
-  rock.scale.y = 0.55 + rand() * 0.5;
+  rock.scale.y = squash;
   rock.position.y = r * 0.12;
   const g = new THREE.Group();
   g.add(rock);
@@ -142,9 +223,20 @@ export function makeCrates(rand) {
   const n = 2 + ((rand() * 3) | 0);
   for (let i = 0; i < n; i++) {
     const s = 1 + rand() * 0.5;
-    const box = new THREE.Mesh(new THREE.BoxGeometry(s, s, s), rand() < 0.5 ? woodMat : darkWood);
-    box.position.set(rand() * 2 - 1, s / 2 + (i > 2 ? s : 0), rand() * 2 - 1);
-    g.add(box);
+    const dark = rand() < 0.5;
+    const x = rand() * 2 - 1;
+    const z = rand() * 2 - 1;
+    const y = i > 2 ? s : 0;
+    const inst = modelInstance('crates', { width: s });
+    if (inst) {
+      inst.position.set(x, y, z);
+      inst.rotation.y = dark ? 0.5 : 0; // reuse the material draw as a yaw variant
+      g.add(inst);
+    } else {
+      const box = new THREE.Mesh(new THREE.BoxGeometry(s, s, s), dark ? darkWood : woodMat);
+      box.position.set(x, s / 2 + y, z);
+      g.add(box);
+    }
   }
   return g;
 }
@@ -185,9 +277,13 @@ export function makeCar(rand) {
 }
 
 export function makePlatform(rand) {
-  const g = new THREE.Group();
   const h = 2.2 + rand() * 1.8;
   const wDeck = 3.5 + rand() * 2;
+
+  const inst = modelInstance('platform', { height: h + 1.1 });
+  if (inst) { const g = new THREE.Group(); g.add(inst); return { g, r: wDeck / 2 }; }
+
+  const g = new THREE.Group();
   for (const [px, pz] of [[-wDeck / 2 + 0.3, -1.2], [wDeck / 2 - 0.3, -1.2], [-wDeck / 2 + 0.3, 1.2], [wDeck / 2 - 0.3, 1.2]]) {
     const post = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.14, h, 6), darkWood);
     post.position.set(px, h / 2, pz);
@@ -237,8 +333,18 @@ export function makeShed(rand) {
 }
 
 export function makeBarrel(rand) {
+  const colIdx = (rand() * barrelColors.length) | 0;
+
+  const inst = modelInstance('barrel', { height: 1.05 });
+  if (inst) {
+    const g = new THREE.Group();
+    inst.rotation.y = colIdx * 2.1; // reuse the color draw as a yaw variant
+    g.add(inst);
+    return g;
+  }
+
   const g = new THREE.Group();
-  const b = new THREE.Mesh(new THREE.CylinderGeometry(0.38, 0.38, 0.95, 9), barrelColors[(rand() * barrelColors.length) | 0]);
+  const b = new THREE.Mesh(new THREE.CylinderGeometry(0.38, 0.38, 0.95, 9), barrelColors[colIdx]);
   b.position.y = 0.48;
   g.add(b);
   const rim = new THREE.Mesh(new THREE.CylinderGeometry(0.4, 0.4, 0.08, 9), lambCached(0x3a3d40));

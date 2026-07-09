@@ -4,6 +4,7 @@
 import * as THREE from 'three';
 import { buildWorld } from './world.js';
 import { buildSoldier, buildGun, POSE_HEIGHTS, GUNS, CHAR_COLORS, charById } from './soldier.js';
+import { riggedReady, buildRigged, gunsReady, buildRealGun } from './rigged.js';
 import { Bot } from './bot.js';
 import * as sfx from './audio.js';
 
@@ -90,13 +91,24 @@ export class Game {
     };
     this.rebuildEnemy(false);
 
+    // --- Third-person debug view: press V to toggle. RMB ADS is always
+    // first person. ---
+    this.thirdPerson = false;
+    this.myRig = null;
+    if (riggedReady()) {
+      this.myRig = buildRigged(this.myPose, this.myGun, this.myColor);
+      this.myRig.group.visible = false;
+      this.scene.add(this.myRig.group);
+    }
+
     // --- First-person viewmodel: your chosen rifle, lower right. It slides
     // toward center as you aim down the sight, then back to the hip. ---
-    this.viewGun = buildGun(this.myGun).group;
+    this.viewGunFlip = 0; // gun templates are muzzle-toward--Z now
+    this.viewGun = (gunsReady() ? buildRealGun(this.myGun) : buildGun(this.myGun)).group;
     this.gunHipPos = new THREE.Vector3(0.34, -0.3, -0.55);
     this.gunAdsPos = new THREE.Vector3(0.02, -0.15, -0.48);
     this.viewGun.position.copy(this.gunHipPos);
-    this.viewGun.rotation.y = 0.06;
+    this.viewGun.rotation.y = this.viewGunFlip + 0.06;
     this.viewGun.traverse((o) => { o.castShadow = false; }); // no giant first-person shadows
     this.camera.add(this.viewGun);
     this.scene.add(this.camera);
@@ -268,6 +280,7 @@ export class Game {
       if (e.code === 'Space') e.preventDefault();
       if (e.code === 'KeyE' && this.phase === 'hide' && !this.me.locked) this.tryLock(false);
       if (e.code === 'KeyQ' && this.phase === 'hide' && !this.me.locked && !this.poseMenuOpen) this.openPoseMenu();
+      if (e.code === 'KeyV') this.thirdPerson = !this.thirdPerson;
     };
     this.onKeyUp = (e) => {
       this.keys[e.code] = false;
@@ -396,11 +409,12 @@ export class Game {
     this.breathLatched = false;
     this.postJerkT = 0;
     this.myPose = 'stand'; // every hide phase starts on your feet
+    if (this.myRig) this.myRig.setPose('stand'); // clears a held death pose too
     if (this.poseMenuOpen) this.closePoseMenu(false);
     this.enemy.locked = false;
     this.enemy.group.visible = false;
 
-    const spawn = this.world.spawnPointOnSide(this.sideSign);
+    const spawn = this.world.randomPointOnSide(this.sideSign);
     this.me.feet.copy(spawn);
     this.me.yaw = Math.atan2(this.sideSign, 0); // face the enemy half
     this.me.pitch = 0;
@@ -437,23 +451,38 @@ export class Game {
   }
 
   // Rebuild the enemy model from its current pose/color/gun.
+  // Uses the rigged, animated ghillie when its GLB has loaded; falls back to
+  // the procedural mannequin otherwise.
   rebuildEnemy(keepVisibility = true) {
     const wasVisible = keepVisibility && this.enemy.group ? this.enemy.group.visible : false;
     if (this.enemy.group) this.scene.remove(this.enemy.group);
-    const { group, riflePivot, muzzle } = buildSoldier(charById(this.enemy.color).color, this.enemy.pose, this.enemy.gun);
-    this.enemy.group = group;
-    this.enemy.riflePivot = riflePivot;
-    this.enemy.muzzle = muzzle;
-    group.visible = wasVisible;
-    group.position.copy(this.enemy.pos);
-    this.scene.add(group);
-    group.updateMatrixWorld(true); // raycasts must not wait for the next render
+    if (riggedReady()) {
+      const rig = buildRigged(this.enemy.pose, this.enemy.gun, this.enemy.color);
+      this.enemy.rig = rig;
+      this.enemy.group = rig.group;
+      this.enemy.riflePivot = null;
+      this.enemy.muzzle = rig.muzzle;
+    } else {
+      const { group, riflePivot, muzzle } = buildSoldier(charById(this.enemy.color).color, this.enemy.pose, this.enemy.gun);
+      this.enemy.rig = null;
+      this.enemy.group = group;
+      this.enemy.riflePivot = riflePivot;
+      this.enemy.muzzle = muzzle;
+    }
+    this.enemy.group.visible = wasVisible;
+    this.enemy.group.position.copy(this.enemy.pos);
+    this.scene.add(this.enemy.group);
+    this.enemy.group.updateMatrixWorld(true); // raycasts must not wait for the next render
   }
 
   setEnemyPose(pose) {
-    if (!POSE_HEIGHTS[pose] || this.enemy.pose === pose) return;
+    if (!POSE_HEIGHTS[pose]) return;
+    const changed = this.enemy.pose !== pose;
     this.enemy.pose = pose;
-    this.rebuildEnemy();
+    // Rigged: always re-assert the aim clip — this also clears a held death
+    // pose from the previous round even when the stance didn't change.
+    if (this.enemy.rig) this.enemy.rig.setPose(pose);
+    else if (changed) this.rebuildEnemy();
   }
 
   startCountdown() {
@@ -522,9 +551,11 @@ export class Game {
     if (iWon) {
       this.score.me++;
       sfx.hitDing();
+      if (this.enemy.rig) this.enemy.rig.die();
       this.banner('TARGET ELIMINATED', 'Nice shot', 3);
     } else {
       this.score.foe++;
+      if (this.myRig) this.myRig.die();
       $('damageFlash').style.transition = 'none';
       $('damageFlash').style.opacity = 0.75;
       requestAnimationFrame(() => {
@@ -576,6 +607,7 @@ export class Game {
   fire() {
     if (this.boltTimer > 0 || this.paused) return;
     this.boltTimer = BOLT_TIME;
+    if (this.myRig) this.myRig.fire();
     sfx.shot();
     setTimeout(() => { if (!this.destroyed) sfx.bolt(); }, 1200);
 
@@ -614,6 +646,7 @@ export class Game {
 
   // The enemy (bot or friend) fired. Render their tracer/flash; die if it hit.
   enemyFired(hit, netDir = null) {
+    if (this.enemy.rig) this.enemy.rig.fire();
     const muzzlePos = new THREE.Vector3();
     this.enemy.muzzle.getWorldPosition(muzzlePos);
 
@@ -681,8 +714,18 @@ export class Game {
     }
   }
 
+  // Bodies stay level to the horizon in every stance (slope-tilting prone
+  // fought the platforms and the aim feel — reverted by request).
+  orientRig(group, feet, yaw, pose) {
+    if (group.rotation.order !== 'YXZ') group.rotation.order = 'YXZ';
+    group.rotation.set(0, yaw, 0);
+  }
+
   // ---------------- Helpers the bot uses ----------------
-  playerHeadPos() { return this.camera.position; }
+  // Body-based, not camera-based — in third person the camera floats behind you.
+  playerHeadPos() {
+    return new THREE.Vector3(this.me.feet.x, this.me.feet.y + this.me.eyeH, this.me.feet.z);
+  }
 
   // ---------------- Per-frame update ----------------
   animate() {
@@ -713,6 +756,13 @@ export class Game {
         m.opacity = o;
         m.map.offset.x = t * 0.02; // slow drift, like the storm is alive
       }
+    }
+    if (this.enemy.rig) this.enemy.rig.mixer.update(dt);
+    if (this.myRig) {
+      if (this.myRig.pose !== this.myPose) this.myRig.setPose(this.myPose);
+      this.myRig.group.position.copy(this.me.feet);
+      this.orientRig(this.myRig.group, this.me.feet, this.me.yaw, this.myPose);
+      this.myRig.mixer.update(dt);
     }
     this.updateEffects(dt);
     this.updateHUD();
@@ -847,8 +897,12 @@ export class Game {
         this.net.send({ t: 'aim', yaw: this.me.yaw, pitch: this.me.pitch });
       }
     }
-    this.enemy.group.rotation.y = this.enemy.yaw;
-    this.enemy.riflePivot.rotation.x = this.enemy.pitch;
+    if (this.enemy.rig) {
+      this.orientRig(this.enemy.group, this.enemy.pos, this.enemy.yaw, this.enemy.pose);
+    } else {
+      this.enemy.group.rotation.y = this.enemy.yaw;
+    }
+    if (this.enemy.riflePivot) this.enemy.riflePivot.rotation.x = this.enemy.pitch;
   }
 
   updateEffects(dt) {
@@ -877,6 +931,7 @@ export class Game {
   render(dt) {
     // Scope zoom.
     this.playerScoped = this.scopeHeld && (this.phase === 'snipe' || this.phase === 'roundEnd');
+    const third = this.thirdPerson && this.myRig && !this.playerScoped;
     const targetFov = this.playerScoped ? ZOOM_FOVS[this.zoomIdx] : BASE_FOV;
     this.fovCurrent += (targetFov - this.fovCurrent) * Math.min(1, dt * 12);
     if (Math.abs(this.camera.fov - this.fovCurrent) > 0.01) {
@@ -891,9 +946,9 @@ export class Game {
     const ads = THREE.MathUtils.clamp((BASE_FOV - this.fovCurrent) / (BASE_FOV - ZOOM_FOVS[0]), 0, 1);
     const eased = ads * ads * (3 - 2 * ads);
     this.viewGun.position.lerpVectors(this.gunHipPos, this.gunAdsPos, eased);
-    this.viewGun.rotation.y = 0.06 * (1 - eased);
+    this.viewGun.rotation.y = this.viewGunFlip + 0.06 * (1 - eased);
     this.viewGun.rotation.x = -0.04 * eased; // tips up slightly toward the eye
-    this.viewGun.visible = ads < 0.75 &&
+    this.viewGun.visible = !third && ads < 0.75 &&
       (this.phase === 'hide' || this.phase === 'countdown' || this.phase === 'snipe');
 
     // Camera from player state (+ breathing sway while scoped).
@@ -905,8 +960,25 @@ export class Game {
       swayYaw = (Math.sin(t * 1.1) * 0.0016 + Math.sin(t * 2.3) * 0.0008) * swayScale;
       swayPitch = (Math.cos(t * 0.9) * 0.0013 + Math.sin(t * 1.9) * 0.0007) * swayScale;
     }
-    this.camera.position.set(this.me.feet.x, this.me.feet.y + this.me.eyeH, this.me.feet.z);
-    this.camera.rotation.set(this.me.pitch + swayPitch, this.me.yaw + swayYaw, 0);
+    if (this.myRig) this.myRig.group.visible = third;
+    if (third) {
+      // Debug chase cam: orbit behind the character (yaw only) and look AT the
+      // body, so every stance stays framed regardless of aim pitch.
+      this.tpBack = this.tpBack ?? 3.6;
+      this.tpUp = this.tpUp ?? 1.7;
+      const sy = Math.sin(this.me.yaw), cy = Math.cos(this.me.yaw);
+      this.camera.position.set(
+        this.me.feet.x + sy * this.tpBack,
+        this.me.feet.y + this.tpUp,
+        this.me.feet.z + cy * this.tpBack
+      );
+      const minY = this.world.getHeight(this.camera.position.x, this.camera.position.z) + 0.4;
+      if (this.camera.position.y < minY) this.camera.position.y = minY;
+      this.camera.lookAt(this.me.feet.x, this.me.feet.y + 0.9, this.me.feet.z);
+    } else {
+      this.camera.position.set(this.me.feet.x, this.me.feet.y + this.me.eyeH, this.me.feet.z);
+      this.camera.rotation.set(this.me.pitch + swayPitch, this.me.yaw + swayYaw, 0);
+    }
 
     this.renderer.render(this.scene, this.camera);
   }
