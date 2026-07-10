@@ -8,10 +8,12 @@ import { Net } from './net.js';
 import { buildSoldier, GUNS, CHAR_COLORS } from './soldier.js';
 import { preloadRigged, riggedReady, buildRigged, preloadGuns, riggedHasClip } from './rigged.js';
 import { preloadPropModels } from './props-catalog.js';
+import { preloadTerrainTextures } from './terrain-textures.js';
 
 preloadRigged();     // start fetching the ghillie character immediately
 preloadGuns();       // and all nine rifles
 preloadPropModels(); // and the environment prop models
+preloadTerrainTextures(); // and the hand-painted ground tiles
 
 const $ = (id) => document.getElementById(id);
 let game = null;
@@ -204,7 +206,8 @@ Promise.all([preloadRigged(), preloadGuns()]).then(refreshPreview);
 
 async function startGame(opts) {
   $('menu').classList.add('hidden');
-  await preloadPropModels(); // world build needs prop models (usually instant)
+  // world build needs prop models + ground textures (usually instant)
+  await Promise.all([preloadPropModels(), preloadTerrainTextures()]);
   game = new Game(opts);
   window.__game = game; // debug/testing handle
 }

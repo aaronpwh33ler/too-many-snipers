@@ -19,6 +19,7 @@ import {
   makeHay, makeSpool, makePallet, makeFence, makePlanter, makeBench,
   makeTuft, makePebble,
 } from './props-catalog.js';
+import { getTerrainTex, terrainTexturesReady } from './terrain-textures.js';
 
 export { CATALOG };
 export const LEVEL_FORMAT = 'tms-level-v1';
@@ -46,6 +47,58 @@ const CFG = {
   rooftops: { base: -9, amp: 50, pw: 1.25, carve: 3, rough: 0.4, wallNoise: 0.05, waterY: -9, waterColor: 0x6d8391, skyTop: 0x7fb0dd, skyHorizon: 0xf7ddc0, fogFar: 950 },
   quarry: { base: -16, amp: 80, pw: 1.7, carve: 3, rough: 0.9, wallNoise: 0.06, waterY: -10, waterColor: 0x36c9be, skyTop: 0xc9a468, skyHorizon: 0xf5d4a2, fogFar: 900 },
 };
+
+// Per-map tiling-texture recipe: which hand-painted tile goes on flat ground,
+// near water, and on steep walls, plus the snow-cap height (in stock units).
+const TEX_CFG = {
+  canyon:   { ground: 'grass',    groundLo: 'dirt', steep: 'cliff', tile: 13, snowY: 58 },
+  quarry:   { ground: 'gravel',   groundLo: 'dirt', steep: 'cliff', tile: 13, snowY: 999 },
+  foundry:  { ground: 'asphalt',  groundLo: 'asphalt', steep: 'cliff', tile: 16, snowY: 999 },
+  rooftops: { ground: 'concrete', groundLo: 'concrete', steep: 'cliff', tile: 14, snowY: 999 },
+};
+
+// A MeshLambert material whose diffuse is the hand-painted tiles blended by
+// slope + world height in the shader. Keeps three's lighting / shadows / fog;
+// only the base color is swapped for the texture blend.
+function buildTexturedTerrainMat(mapId, s, cfg, map) {
+  const T = TEX_CFG[mapId] || TEX_CFG.canyon;
+  const mat = new THREE.MeshLambertMaterial({ color: 0xffffff });
+  mat.onBeforeCompile = (shader) => {
+    shader.uniforms.uGround = { value: getTerrainTex(T.ground) };
+    shader.uniforms.uGroundLo = { value: getTerrainTex(T.groundLo) };
+    shader.uniforms.uSteep = { value: getTerrainTex(T.steep) };
+    shader.uniforms.uTile = { value: T.tile };
+    shader.uniforms.uLowY = { value: (cfg.waterY + 5) * s };
+    shader.uniforms.uSnowY = { value: T.snowY * s };
+    shader.uniforms.uS = { value: s };
+    shader.vertexShader = 'varying vec3 vWpos;\nvarying vec3 vWnorm;\n' +
+      shader.vertexShader.replace('#include <begin_vertex>',
+        '#include <begin_vertex>\n  vWpos = (modelMatrix * vec4(transformed, 1.0)).xyz;\n  vWnorm = normalize(mat3(modelMatrix) * normal);');
+    shader.fragmentShader =
+      'uniform sampler2D uGround;\nuniform sampler2D uGroundLo;\nuniform sampler2D uSteep;\n' +
+      'uniform float uTile;\nuniform float uLowY;\nuniform float uSnowY;\nuniform float uS;\n' +
+      'varying vec3 vWpos;\nvarying vec3 vWnorm;\n' +
+      shader.fragmentShader.replace('#include <color_fragment>', `#include <color_fragment>
+      {
+        vec2 tuv = vWpos.xz / uTile;
+        // Two-scale sampling breaks up the visible repeat of a small tile.
+        vec3 gCol = mix(texture2D(uGround, tuv).rgb, texture2D(uGround, tuv * 0.37 + 0.5).rgb, 0.28);
+        vec3 gLo  = texture2D(uGroundLo, tuv).rgb;
+        vec3 cCol = mix(texture2D(uSteep, tuv).rgb, texture2D(uSteep, tuv * 0.41 + 0.2).rgb, 0.3);
+        float lowF = smoothstep(uLowY + 8.0 * uS, uLowY - 4.0 * uS, vWpos.y);
+        vec3 base = mix(gCol, gLo, lowF);
+        float steep = smoothstep(0.16, 0.46, 1.0 - clamp(vWnorm.y, 0.0, 1.0));
+        vec3 col = mix(base, cCol, steep);
+        float snowF = smoothstep(uSnowY, uSnowY + 10.0 * uS, vWpos.y) * (1.0 - 0.6 * steep);
+        col = mix(col, vec3(0.90, 0.93, 0.96), snowF);
+        float macro = texture2D(uGround, tuv * 0.09).g;   // large-scale variation, lighten-only
+        col *= mix(1.0, 1.18, macro);
+        diffuseColor.rgb = col * 1.22;   // textures upload as sRGB → already linear here
+      }`);
+  };
+  mat.customProgramCacheKey = () => 'tms-terrain-' + mapId;
+  return mat;
+}
 
 // buildWorld(seed, mapId) — stock procedural battlefield (legacy path,
 // rand() call order must never change: multiplayer peers rebuild it from
@@ -159,6 +212,17 @@ export function buildWorld(seed, mapId = 'canyon', level = null) {
     return offsets ? baseHeight(x, z) + offsetAt(x, z) : baseHeight(x, z);
   }
 
+  // Smooth surface normal sampled analytically from the height field (central
+  // differences). Consistent for the initial build AND editor re-sculpts, so
+  // the terrain shades as one soft surface instead of hard triangle facets.
+  const _sn = new THREE.Vector3();
+  function surfaceNormal(x, z) {
+    const e = 0.75 * s;
+    const hL = getHeight(x - e, z), hR = getHeight(x + e, z);
+    const hD = getHeight(x, z - e), hU = getHeight(x, z + e);
+    return _sn.set(hL - hR, 2 * e, hD - hU).normalize();
+  }
+
   const group = new THREE.Group();
   const colliders = [];     // terrain + props — bullets test against these
   const propColliders = []; // props only — cheap sightline tests
@@ -175,7 +239,16 @@ export function buildWorld(seed, mapId = 'canyon', level = null) {
     }
   }
   terrainGeo = terrainGeo.toNonIndexed();
-  terrainGeo.computeVertexNormals();
+  {
+    // Smooth normals from the height field (not per-face) → soft shading.
+    const pos = terrainGeo.attributes.position;
+    const nor = new Float32Array(pos.count * 3);
+    for (let i = 0; i < pos.count; i++) {
+      const n = surfaceNormal(pos.getX(i), pos.getZ(i));
+      nor[i * 3] = n.x; nor[i * 3 + 1] = n.y; nor[i * 3 + 2] = n.z;
+    }
+    terrainGeo.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
+  }
 
   const c = new THREE.Color();
   const grass = new THREE.Color(0x5d7a3a);
@@ -234,10 +307,16 @@ export function buildWorld(seed, mapId = 'canyon', level = null) {
     }
     terrainGeo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
   }
-  const terrain = new THREE.Mesh(
-    terrainGeo,
-    new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true })
-  );
+  // Material: when the hand-painted tiles are loaded, blend them across the
+  // surface by slope + height in the shader (keeps three's lighting, shadows,
+  // fog). Otherwise fall back to the faceted vertex-color look.
+  let terrainMat;
+  if (terrainTexturesReady()) {
+    terrainMat = buildTexturedTerrainMat(mapId, s, cfg, map);
+  } else {
+    terrainMat = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true });
+  }
+  const terrain = new THREE.Mesh(terrainGeo, terrainMat);
   terrain.matrixAutoUpdate = false;
   terrain.receiveShadow = true;
   group.add(terrain);
@@ -245,7 +324,6 @@ export function buildWorld(seed, mapId = 'canyon', level = null) {
 
   // Editor support: after mutating `offsets`, re-derive heights, colors,
   // and normals for every terrain face touching the given world-space box.
-  const _e1 = new THREE.Vector3(), _e2 = new THREE.Vector3(), _n = new THREE.Vector3();
   function updateTerrainRegion(minX, minZ, maxX, maxZ) {
     const pos = terrainGeo.attributes.position;
     const col = terrainGeo.attributes.color;
@@ -264,10 +342,10 @@ export function buildWorld(seed, mapId = 'canyon', level = null) {
       paint(y / s);
       const j = faceJitter[f / 3];
       for (let v = 0; v < 3; v++) col.setXYZ(f + v, c.r * j, c.g * j, c.b * j);
-      _e1.set(pos.getX(f + 1) - pos.getX(f), pos.getY(f + 1) - pos.getY(f), pos.getZ(f + 1) - pos.getZ(f));
-      _e2.set(pos.getX(f + 2) - pos.getX(f), pos.getY(f + 2) - pos.getY(f), pos.getZ(f + 2) - pos.getZ(f));
-      _n.crossVectors(_e1, _e2).normalize();
-      for (let v = 0; v < 3; v++) nor.setXYZ(f + v, _n.x, _n.y, _n.z);
+      for (let v = 0; v < 3; v++) {
+        const n = surfaceNormal(pos.getX(f + v), pos.getZ(f + v));
+        nor.setXYZ(f + v, n.x, n.y, n.z);
+      }
     }
     pos.needsUpdate = true;
     col.needsUpdate = true;

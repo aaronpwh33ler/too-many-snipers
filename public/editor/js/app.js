@@ -9,10 +9,11 @@ import * as THREE from 'three';
 import { OrbitControls } from '../vendor/OrbitControls.js';
 import { buildWorld, MAP_LIST, LEVEL_FORMAT } from '../../js/world.js';
 import { CATALOG, preloadPropModels } from '../../js/props-catalog.js';
+import { preloadTerrainTextures } from '../../js/terrain-textures.js';
 
-// Real prop models must be in before any CATALOG.make() call so placed props
-// look exactly like they will in-game (procedural fallback if a load fails).
-await preloadPropModels();
+// Real prop models + ground textures must be in before any CATALOG.make() or
+// buildWorld() call so the editor previews exactly what the game will build.
+await Promise.all([preloadPropModels(), preloadTerrainTextures()]);
 import { mulberry32 } from '../../js/rng.js';
 import * as store from './storage.js';
 import { loadGithubConfig, saveGithubConfig, pushLevelToGithub } from './github.js';
