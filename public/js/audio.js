@@ -1,107 +1,151 @@
-// Synthesized sound effects via WebAudio — no asset files needed.
+// Sound engine: recorded samples (assets/sfx, all CC0; see CREDITS.txt there)
+// placed in 3D, run through a valley echo and a limiter.
+// Everything is a silent no-op until its file has loaded.
+import { settings } from './settings.js';
 
-let ctx = null;
+const FILES = ['shot1', 'shot2', 'shotTail', 'far1', 'far2', 'far3', 'bolt', 'crack1', 'crack2', 'casing',
+  'dirt1', 'dirt2', 'dirt3', 'dirt4', 'dirt5', 'dirt6', 'stone1', 'stone2', 'stone3', 'stone4', 'stone5', 'stone6',
+  'metalHit1', 'metalHit2', 'woodHit1', 'woodHit2', 'stoneHit1', 'stoneHit2', 'dirtHit1', 'dirtHit2', 'body',
+  'lock', 'scopeUp', 'scopeDown', 'zoom', 'cloth1', 'cloth2', 'click', 'heart', 'win', 'lose',
+  'wind', 'river', 'birds', 'forest'];
+const SOUND_SPEED = 340;
+const buf = {};
+let ctx = null, master, dry, echo, bed, bedNodes = [], loading = null, lastPick = {};
+
 function ac() {
-  if (!ctx) ctx = new (window.AudioContext || window.webkitAudioContext)();
-  if (ctx.state === 'suspended') ctx.resume();
+  if (ctx) return ctx;
+  ctx = new (window.AudioContext || window.webkitAudioContext)({ latencyHint: 'interactive' });
+  try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch (e) { /* older iOS */ } // play even with the ring switch off
+  const limiter = ctx.createDynamicsCompressor();
+  Object.entries({ threshold: -10, knee: 8, ratio: 12, attack: 0.002, release: 0.18 }).forEach(([k, v]) => { limiter[k].value = v; });
+  master = ctx.createGain(); master.gain.value = settings.volume;
+  dry = ctx.createGain(); bed = ctx.createGain(); const bedLevel = ctx.createGain(); bedLevel.gain.value = 0.42; echo = ctx.createConvolver();
+  const wet = ctx.createGain(); wet.gain.value = 0.5;
+  dry.connect(limiter); bed.connect(bedLevel).connect(limiter); echo.connect(wet).connect(limiter); limiter.connect(master).connect(ctx.destination);
+  setSpace('canyon');
+  const wake = () => { if (ctx.state !== 'running') ctx.resume(); };
+  for (const e of ['pointerup', 'touchend', 'click', 'keydown']) document.addEventListener(e, wake, { passive: true }); // browsers only start sound from a tap
+  document.addEventListener('visibilitychange', () => { if (document.hidden) ctx.suspend(); else ctx.resume(); });
   return ctx;
 }
 
-function noiseBuffer(c, seconds) {
-  const buf = c.createBuffer(1, c.sampleRate * seconds, c.sampleRate);
-  const data = buf.getChannelData(0);
-  for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
-  return buf;
+// Echo off the far wall: a soft wash plus a few distinct slaps that get duller.
+const SPACE = { canyon: [2.8, [0.31, 0.62, 1.05, 1.5]], quarry: [2.6, [0.24, 0.47, 0.8, 1.2]], rooftops: [1.5, [0.12, 0.21, 0.38]], foundry: [1.8, [0.16, 0.33, 0.6]] };
+function setSpace(map) {
+  const [len, slaps] = SPACE[map] || SPACE.canyon, sr = ctx.sampleRate, b = ctx.createBuffer(2, len * sr, sr);
+  for (let ch = 0; ch < 2; ch++) {
+    const d = b.getChannelData(ch); let low = 0;
+    for (let i = 0; i < d.length; i++) {
+      const t = i / sr; let env = 0.16 * Math.exp(-t * 3.2) * Math.min(1, t * 30);
+      slaps.forEach((s, k) => { const u = t - s - ch * 0.013 * (k + 1); if (u > 0) env += 0.5 * Math.pow(0.6, k) * Math.exp(-u * 26); });
+      const bright = Math.max(0.05, 0.5 * Math.exp(-t * 2.2)); // air eats the highs first
+      low += (Math.random() * 2 - 1 - low) * bright; d[i] = low * env;
+    }
+  }
+  echo.buffer = b;
 }
 
-// Big rifle crack — the player's own shot.
+export function preload() {
+  const c = ac();
+  return loading ||= Promise.all(FILES.map(async (n) => {
+    try { buf[n] = await c.decodeAudioData(await (await fetch(`./assets/sfx/${n}.mp3`)).arrayBuffer()); } catch (e) { /* that one stays silent */ }
+  }));
+}
+export function setVolume(v) { if (ctx) master.gain.setTargetAtTime(v, ctx.currentTime, 0.03); }
+
+// Random take, never the same one twice running.
+function pick(base, n) {
+  let k; do { k = 1 + ((Math.random() * n) | 0); } while (n > 1 && k === lastPick[base]);
+  lastPick[base] = k; return base + k;
+}
+
+function play(name, { gain = 1, rate = 1, vary = 0, delay = 0, at = null, lowpass = 0, wet = 0 } = {}) {
+  if (!buf[name] || settings.volume <= 0 || ctx.state !== 'running') return null;
+  const t = ctx.currentTime + delay, src = ctx.createBufferSource(), g = ctx.createGain();
+  src.buffer = buf[name]; src.playbackRate.value = rate * (1 + (Math.random() - 0.5) * 2 * vary); g.gain.value = gain;
+  let out = src.connect(g);
+  if (lowpass) { const f = ctx.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = lowpass; out = out.connect(f); }
+  if (at) {
+    const p = new PannerNode(ctx, { panningModel: 'HRTF', distanceModel: 'inverse', refDistance: 1e6, positionX: at.x, positionY: at.y, positionZ: at.z }); // direction only; loudness is set by hand
+    out = out.connect(p);
+  }
+  out.connect(dry);
+  if (wet) { const w = ctx.createGain(); w.gain.value = wet; out.connect(w).connect(echo); }
+  src.start(t);
+  return src;
+}
+
+/** Put the ears where the camera is. */
+export function listen(cam) {
+  if (!ctx) return;
+  const l = ctx.listener, e = cam.matrixWorld.elements, v = { positionX: e[12], positionY: e[13], positionZ: e[14], forwardX: -e[8], forwardY: -e[9], forwardZ: -e[10], upX: e[4], upY: e[5], upZ: e[6] };
+  if (l.positionX) for (const k in v) l[k].value = v[k];
+  else { l.setPosition(e[12], e[13], e[14]); l.setOrientation(-e[8], -e[9], -e[10], e[4], e[5], e[6]); }
+}
+
+// ---------------- Rifle ----------------
 export function shot() {
-  const c = ac(), t = c.currentTime;
-  const src = c.createBufferSource(); src.buffer = noiseBuffer(c, 0.5);
-  const filt = c.createBiquadFilter(); filt.type = 'lowpass';
-  filt.frequency.setValueAtTime(6000, t);
-  filt.frequency.exponentialRampToValueAtTime(150, t + 0.45);
-  const g = c.createGain();
-  g.gain.setValueAtTime(0.9, t);
-  g.gain.exponentialRampToValueAtTime(0.001, t + 0.5);
-  src.connect(filt).connect(g).connect(c.destination);
-  src.start(t);
-  const osc = c.createOscillator(); osc.type = 'triangle';
-  osc.frequency.setValueAtTime(110, t);
-  osc.frequency.exponentialRampToValueAtTime(35, t + 0.18);
-  const og = c.createGain();
-  og.gain.setValueAtTime(0.5, t);
-  og.gain.exponentialRampToValueAtTime(0.001, t + 0.2);
-  osc.connect(og).connect(c.destination);
-  osc.start(t); osc.stop(t + 0.22);
+  play(pick('shot', 2), { gain: 1.9, vary: 0.02, wet: 0.8 });
+  play('shotTail', { gain: 1.1, delay: 0.05, vary: 0.03 });
+  play('bolt', { gain: 0.36, delay: 0.75, vary: 0.02 });
+  play('casing', { gain: 0.16, delay: 1.35, vary: 0.08 });
+  if (!ctx) return; // the valley goes quiet for a moment after a shot
+  const g = bed.gain, t = ctx.currentTime; g.cancelScheduledValues(t); g.setTargetAtTime(0.15, t, 0.02); g.setTargetAtTime(1, t + 0.7, 0.8);
 }
 
-// Distant enemy rifle — muffled boom.
-export function distantShot() {
-  const c = ac(), t = c.currentTime;
-  const src = c.createBufferSource(); src.buffer = noiseBuffer(c, 0.7);
-  const filt = c.createBiquadFilter(); filt.type = 'lowpass'; filt.frequency.value = 350;
-  const g = c.createGain();
-  g.gain.setValueAtTime(0.0001, t);
-  g.gain.exponentialRampToValueAtTime(0.55, t + 0.02);
-  g.gain.exponentialRampToValueAtTime(0.001, t + 0.7);
-  src.connect(filt).connect(g).connect(c.destination);
-  src.start(t);
+// Where your bullet landed. It takes time to fly there and for the sound to return.
+export function impact(kind, point, dist) {
+  const n = { metal: 'metalHit', wood: 'woodHit', stone: 'stoneHit' }[kind] || 'dirtHit';
+  play(pick(n, 2), { gain: Math.min(0.9, 60 / (dist + 30)), at: point, delay: dist / 850 + dist / SOUND_SPEED, lowpass: Math.max(1400, 9000 - dist * 28), vary: 0.08, wet: 0.35 });
 }
 
-// Supersonic snap of a bullet passing close by.
-export function crack() {
-  const c = ac(), t = c.currentTime;
-  const src = c.createBufferSource(); src.buffer = noiseBuffer(c, 0.08);
-  const filt = c.createBiquadFilter(); filt.type = 'highpass'; filt.frequency.value = 2500;
-  const g = c.createGain();
-  g.gain.setValueAtTime(0.8, t);
-  g.gain.exponentialRampToValueAtTime(0.001, t + 0.08);
-  src.connect(filt).connect(g).connect(c.destination);
-  src.start(t);
+// Someone else's rifle. Bullets outrun their own sound, so a miss cracks past
+// first and the report rolls in after, from where the shooter is.
+export function enemyShot(from, dist, hit) {
+  const fly = dist / 850;
+  if (hit) play('body', { gain: 1 });
+  else play(pick('crack', 2), { gain: 0.85, delay: fly, vary: 0.05, wet: 0.25 });
+  play(pick('far', 3), { gain: Math.min(0.9, 0.3 + 40 / (dist + 40)), at: from, delay: Math.max(0.05, dist / SOUND_SPEED), lowpass: Math.max(1800, 9000 - dist * 25), vary: 0.03, wet: 1 });
 }
+export function confirmHit() { play('body', { gain: 0.8 }); }
+export function roundWon() { play('win', { gain: 0.32, delay: 0.5 }); }
+export function roundLost() { play('lose', { gain: 0.38, delay: 0.7 }); }
 
-export function hitDing() {
-  const c = ac(), t = c.currentTime;
-  const osc = c.createOscillator(); osc.type = 'sine'; osc.frequency.value = 1320;
-  const g = c.createGain();
-  g.gain.setValueAtTime(0.35, t);
-  g.gain.exponentialRampToValueAtTime(0.001, t + 0.35);
-  osc.connect(g).connect(c.destination);
-  osc.start(t); osc.stop(t + 0.4);
-}
+// ---------------- Body ----------------
+const STONY = /stone|rock|outcrop|ruin|barrier|building|house|shed|warehouse|smokestack|container|tank|car|platform|digger|barrel|pipes/;
+export const materialOf = (type) => (!type ? 'dirt' : /container|car|barrel|tank|pipes|digger|platform|lamp|smokestack|warehouse/.test(type) ? 'metal' : /crates|pallet|log|stump|fence|timber|spool|bench|shed|house|pole|hay/.test(type) ? 'wood' : 'stone');
+export function step(hard, loud = 1) { play(pick(hard ? 'stone' : 'dirt', 6), { gain: 0.3 * loud, vary: 0.07 }); }
+export const isHard = (type) => !!type && STONY.test(type);
+export function land(hard) { step(hard, 1.7); play('cloth1', { gain: 0.35, rate: 0.85 }); }
+export function jump() { play('cloth2', { gain: 0.35, rate: 1.1 }); }
+export function stance() { play(pick('cloth', 2), { gain: 0.6, vary: 0.08 }); }
+export function heartbeat(level) { play('heart', { gain: 0.25 + level * 0.75 }); }
 
-export function lockIn() {
-  const c = ac(), t = c.currentTime;
-  [520, 780].forEach((f, i) => {
-    const osc = c.createOscillator(); osc.type = 'square'; osc.frequency.value = f;
-    const g = c.createGain();
-    g.gain.setValueAtTime(0.12, t + i * 0.09);
-    g.gain.exponentialRampToValueAtTime(0.001, t + i * 0.09 + 0.12);
-    osc.connect(g).connect(c.destination);
-    osc.start(t + i * 0.09); osc.stop(t + i * 0.09 + 0.15);
-  });
-}
+// ---------------- Interface ----------------
+export function scope(up) { play(up ? 'scopeUp' : 'scopeDown', { gain: 0.45 }); }
+export function zoom() { play('zoom', { gain: 0.35 }); }
+export function lockIn() { play('lock', { gain: 0.5 }); }
+export function click() { play('click', { gain: 0.3 }); }
+export function tick(last) { play('zoom', { gain: last ? 0.8 : 0.5, rate: last ? 0.7 : 0.9, wet: last ? 0.4 : 0 }); }
 
-export function beep(high = false) {
-  const c = ac(), t = c.currentTime;
-  const osc = c.createOscillator(); osc.type = 'sine'; osc.frequency.value = high ? 990 : 660;
-  const g = c.createGain();
-  g.gain.setValueAtTime(0.22, t);
-  g.gain.exponentialRampToValueAtTime(0.001, t + (high ? 0.4 : 0.12));
-  osc.connect(g).connect(c.destination);
-  osc.start(t); osc.stop(t + 0.45);
+// ---------------- Place ----------------
+const BEDS = {
+  canyon: { forest: 0.32, birds: 0.22, wind: 0.2, river: 0.6 }, quarry: { wind: 0.5, river: 0.45, birds: 0.05 },
+  rooftops: { wind: 0.34, birds: 0.2, river: 0.4 }, foundry: { wind: 0.44, river: 0.4, birds: 0.06 },
+};
+const LOOP = { wind: 16, forest: 16, birds: 20, river: 7 }; // seconds
+let riverGain = null, riverBase = 0;
+export function ambience(map) {
+  stopAmbience(); ac(); setSpace(map);
+  for (const [n, level] of Object.entries(BEDS[map] || BEDS.canyon)) {
+    if (!buf[n]) continue;
+    const s = ctx.createBufferSource(), g = ctx.createGain(); s.buffer = buf[n]; s.loop = true;
+    // Files carry extra tail past the seam, so MP3 padding never lands in the loop.
+    s.loopStart = 0.15; s.loopEnd = 0.15 + LOOP[n];
+    g.gain.value = 0; g.gain.setTargetAtTime(level, ctx.currentTime, 1.2);
+    s.connect(g).connect(bed); s.start(0, 0.15 + Math.random() * (s.loopEnd - 0.2)); bedNodes.push(s);
+    if (n === 'river') { riverGain = g.gain; riverBase = level; }
+  }
 }
-
-export function bolt() {
-  const c = ac(), t = c.currentTime;
-  [0, 0.13].forEach((dt) => {
-    const src = c.createBufferSource(); src.buffer = noiseBuffer(c, 0.04);
-    const filt = c.createBiquadFilter(); filt.type = 'bandpass'; filt.frequency.value = 1800; filt.Q.value = 2;
-    const g = c.createGain();
-    g.gain.setValueAtTime(0.25, t + dt);
-    g.gain.exponentialRampToValueAtTime(0.001, t + dt + 0.05);
-    src.connect(filt).connect(g).connect(c.destination);
-    src.start(t + dt);
-  });
-}
+export function riverDistance(d) { if (riverGain) riverGain.setTargetAtTime(riverBase * Math.min(1, 14 / (d + 6)), ctx.currentTime, 0.4); }
+export function stopAmbience() { for (const s of bedNodes) s.stop(); bedNodes = []; riverGain = null; }

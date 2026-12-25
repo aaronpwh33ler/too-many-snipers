@@ -1,0 +1,14 @@
+Every sound here was built by tools/build-sounds.py from recordings released
+under CC0 (no rights reserved), downloaded from OpenGameArt.org:
+
+The Free Firearm Sound Library - Ben Jaszczak, Brian Nelson, Kevin Heras, Matthew Nanney
+  https://opengameart.org/content/the-free-firearm-sound-library
+Fantozzi's Footsteps (Grass/Sand & Stone)  https://opengameart.org/content/fantozzis-footsteps-grasssand-stone
+100 CC0 SFX                                https://opengameart.org/content/100-cc0-sfx
+100 CC0 metal and wood SFX                 https://opengameart.org/content/100-cc0-metal-and-wood-sfx
+40 CC0 water / splash / slime SFX          https://opengameart.org/content/40-cc0-water-splash-slime-sfx
+51 UI sound effects                        https://opengameart.org/content/51-ui-sound-effects-buttons-switches-and-clicks
+Wind                                       https://opengameart.org/content/wind1
+Forest Ambience                            https://opengameart.org/content/forest-ambience
+Ambient Bird Sounds                        https://opengameart.org/content/ambient-bird-sounds
+Heartbeat Sounds                           https://opengameart.org/content/heartbeat-sounds

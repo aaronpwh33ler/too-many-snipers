@@ -30,7 +30,7 @@ export class Bot {
     this.scanTimer = 0;
     this.losTimer = 0;
     this.hasLOS = false;
-    this.glintTimer = 5 + Math.random() * 7;
+    this.glintTimer = 0.3;
     this.yaw = 0; this.pitch = 0;
     this.targetYaw = 0; this.targetPitch = 0;
     this.spot = null;
@@ -70,12 +70,10 @@ export class Bot {
     if (this.state === 'hiding') this.state = 'scanning';
     const cfg = this.cfg;
 
-    // Periodic scope glint — the bot is never truly hidden either.
-    this.glintTimer -= dt;
-    if (this.glintTimer <= 0) {
-      this.glintTimer = 6 + Math.random() * 7;
-      g.showEnemyGlint();
-    }
+    // Same rule as yours: its scope only glints while pointed close to you.
+    const onYou = g.aimedNear(this.eyePos(), this.yaw, this.pitch, g.me.feet, g.myPose);
+    this.glintTimer = onYou ? this.glintTimer - dt : Math.max(this.glintTimer - dt, 0.3);
+    if (onYou && this.glintTimer <= 0) { this.glintTimer = 2.4; g.showEnemyGlint(); }
 
     // Line-of-sight check, throttled.
     this.losTimer -= dt;

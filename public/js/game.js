@@ -5,7 +5,8 @@ import * as THREE from 'three';
 import { buildWorld } from './world.js';
 import { buildSoldier, buildGun, POSE_HEIGHTS, GUNS, CHAR_COLORS, charById } from './soldier.js';
 import { riggedReady, buildRigged, gunsReady, buildRealGun, loadCharacter, loadGun } from './rigged.js';
-import { Hud, isTouch, bindTouch, touchPhase } from './hud.js';
+import { Hud, isTouch, bindTouch, touchPhase, touchState } from './hud.js';
+import { settings } from './settings.js';
 import { Bot } from './bot.js';
 import { LOW } from './quality.js';
 import { Post } from './post.js';
@@ -23,6 +24,8 @@ const ZOOM_LABELS = ['5×', '9×', '18×'];
 const BREATH_HOLD = 1.7;                 // seconds of steady aim before the jerk
 const BREATH_RECOVER = 5;                // seconds to refill
 const MIN_FAIR = 3; // far-side lookouts that must have a clear, mutual view of a spot before it is legal
+const GLINT_CONE = 0.07; // rad: a scope only glints at someone it is pointed within ~4 degrees of
+const GLINT_EVERY = 2.4; // seconds between flashes while it stays on them
 const REPLY_TIME = 20; // seconds the second player gets once the first has locked in
 
 const POSE_LIST = ['stand', 'crouch', 'prone'];
@@ -166,6 +169,7 @@ export class Game {
     this.animate = this.animate.bind(this);
     requestAnimationFrame(this.animate);
 
+    sfx.ambience(this.world.mapId);
     this.startRound();
     this.requestLock();
   }
@@ -327,20 +331,22 @@ export class Game {
   }
 
   look(dx, dy) {
-    const sens = 0.0022 * (this.fovCurrent / BASE_FOV);
+    const sens = 0.0022 * settings.look * (this.fovCurrent / BASE_FOV);
     this.me.yaw -= dx * sens;
     this.me.pitch = THREE.MathUtils.clamp(this.me.pitch - dy * sens, -1.45, 1.45);
   }
 
-  touchAct(act, down, el) {
+  get nextPose() { return POSE_LIST[(POSE_LIST.indexOf(this.myPose) + 1) % 3]; }
+
+  touchAct(act, down) {
     if (act === 'jump') this.keys.Space = down;
     else if (act === 'breath') this.keys.ShiftLeft = down;
     else if (!down) return;
     else if (act === 'lock') this.tryLock(false);
-    else if (act === 'pose' && !this.me.locked) this.myPose = POSE_LIST[(POSE_LIST.indexOf(this.myPose) + 1) % 3];
+    else if (act === 'pose' && !this.me.locked) this.myPose = this.nextPose;
     else if (act === 'fire' && this.phase === 'snipe') this.fire();
     else if (act === 'zoom') this.zoomIdx = (this.zoomIdx + 1) % ZOOM_FOVS.length;
-    else if (act === 'scope') { this.scopeHeld = !this.scopeHeld; el.classList.toggle('on', this.scopeHeld); }
+    else if (act === 'scope') this.scopeHeld = !this.scopeHeld;
   }
 
   // ---------------- Pose wheel (hold Q) ----------------
@@ -597,8 +603,8 @@ export class Game {
     this.enemy.group.visible = true;
     this.enemy.group.position.copy(this.enemy.pos);
     this.enemy.group.updateMatrixWorld(true);
-    this.glintTimer = 4 + Math.random() * 6;
-    sfx.beep(true);
+    this.glintTimer = 0.4;
+    sfx.tick(true);
     this.banner('Hunt', 'Find them before they find you', 2.2);
   }
 
@@ -615,11 +621,12 @@ export class Game {
     }
     if (iWon) {
       this.score.me++;
-      sfx.hitDing();
+      sfx.confirmHit(); sfx.roundWon();
       if (this.enemy.rig) this.enemy.rig.die();
       this.banner('Target down', `${Math.round(this.camera.position.distanceTo(this.enemy.pos))} metres`, 3, 'good');
     } else {
       this.score.foe++;
+      sfx.roundLost();
       if (this.myRig) this.myRig.die();
       this.hud.hurt();
       this.banner('You got sniped', 'They saw you first', 3, 'bad');
@@ -672,7 +679,7 @@ export class Game {
     this.boltTimer = BOLT_TIME;
     if (this.myRig) this.myRig.fire();
     sfx.shot();
-    setTimeout(() => { if (!this.destroyed) sfx.bolt(); }, 1200);
+    if (isTouch) navigator.vibrate?.(45);
 
     const dir = new THREE.Vector3();
     this.camera.getWorldDirection(dir);
@@ -690,6 +697,8 @@ export class Game {
     const body = this.enemy.group.visible ? this.traceEnemy() : null;
     const hitEnemy = !!body && (!first || body.distance < first.distance);
     if (hitEnemy) first = body;
+
+    if (first && !hitEnemy) sfx.impact(sfx.materialOf(this.world.typeOf(first.object)), first.point, first.distance);
 
     const end = first ? first.point : this.camera.position.clone().addScaledVector(dir, 900);
     const muzzlePos = this.camera.position.clone()
@@ -735,12 +744,52 @@ export class Game {
     }
     this.spawnTracer(muzzlePos, end);
     this.spawnSprite(this.glintTexture, muzzlePos, 3.2, 0.12); // muzzle flash gives them away
-    sfx.distantShot();
-    if (!hit) setTimeout(() => { if (!this.destroyed) sfx.crack(); }, 120);
+    sfx.enemyShot(muzzlePos, muzzlePos.distanceTo(this.camera.position), hit);
+    if (hit && isTouch) navigator.vibrate?.([80, 40, 120]);
     if (hit) this.endRound(false);
   }
 
+  // ---------------- Sounds that follow what your body is doing ----------------
+  updateSound(dt) {
+    sfx.listen(this.camera);
+    const f = this.me.feet, w = this.world, s = this.snd ||= { x: f.x, z: f.z, gone: 0, air: false, pose: this.myPose, scoped: false, zoom: this.zoomIdx, beat: 0, slow: 0, on: null };
+    if (this.phase === 'hide' && !this.me.locked) {
+      const d = Math.hypot(f.x - s.x, f.z - s.z);
+      if (d < 3 && !this.airborne) s.gone += d; // a bigger jump is a respawn, not a step
+      if ((s.slow -= dt) <= 0) { s.slow = 0.3; s.on = w.standingOn(f); sfx.riverDistance(w.riverDistance(f)); }
+      const hard = sfx.isHard(s.on);
+      if (this.airborne && !s.air) sfx.jump();
+      else if (!this.airborne && s.air) { s.on = w.standingOn(f); sfx.land(sfx.isHard(s.on)); }
+      else if (s.gone > { stand: 2.3, crouch: 1.6, prone: 1.1 }[this.myPose] * (d / Math.max(dt, 0.001) > 10 ? 1.35 : 1)) { s.gone = 0; sfx.step(hard, { stand: 1, crouch: 0.6, prone: 0.4 }[this.myPose]); }
+      s.air = this.airborne;
+      if (s.pose !== this.myPose) sfx.stance();
+    }
+    s.x = f.x; s.z = f.z; s.pose = this.myPose;
+    if (s.scoped !== this.playerScoped) { sfx.scope(this.playerScoped); s.scoped = this.playerScoped; }
+    if (s.zoom !== this.zoomIdx) { sfx.zoom(); s.zoom = this.zoomIdx; }
+    // Your pulse comes up as your air runs out.
+    if (this.phase === 'snipe' && this.playerScoped && (this.steadying || this.postJerkT > 0)) {
+      if ((s.beat -= dt) <= 0) { s.beat = 0.95 - 0.35 * (1 - this.breath); sfx.heartbeat(1 - this.breath); }
+    } else s.beat = 0;
+  }
+
   // ---------------- Glints ----------------
+  // Your scope flashes at the enemy only while you look down it close to them.
+  updateMyGlint(dt) {
+    const onThem = this.playerScoped && this.aimedNear(this.camera.position, this.me.yaw, this.me.pitch, this.enemy.pos, this.enemy.pose);
+    this.glintTimer = onThem ? this.glintTimer - dt : Math.max(this.glintTimer - dt, 0.3); // a fast sweep past shows nothing
+    this.playerGlinting = onThem;
+    if (!onThem || this.glintTimer > 0) return;
+    this.glintTimer = GLINT_EVERY;
+    if (this.net) this.net.send({ t: 'glint' });
+  }
+
+  aimedNear(eye, yaw, pitch, feet, pose) {
+    const dx = feet.x - eye.x, dy = feet.y + POSE_HEIGHTS[pose].head - eye.y, dz = feet.z - eye.z, c = Math.cos(pitch);
+    const dot = (-Math.sin(yaw) * c * dx + Math.sin(pitch) * dy - Math.cos(yaw) * c * dz) / Math.hypot(dx, dy, dz);
+    return dot > Math.cos(GLINT_CONE);
+  }
+
   showEnemyGlint() {
     if (this.phase !== 'snipe') return;
     const p = new THREE.Vector3();
@@ -821,6 +870,7 @@ export class Game {
     this.tuneResolution(raw);
     if (!this.paused) this.update(dt);
     this.render(dt);
+    this.updateSound(dt);
   }
 
   // Trade sharpness for smoothness when the GPU can't keep up.
@@ -938,7 +988,7 @@ export class Game {
   updateCountdown(dt) {
     this.phaseT -= dt;
     const whole = Math.ceil(this.phaseT);
-    if (whole < this.lastBeep && whole > 0) { this.lastBeep = whole; sfx.beep(false); }
+    if (whole < this.lastBeep && whole > 0) { this.lastBeep = whole; sfx.tick(false); }
     if (this.phaseT <= 0) this.startSnipe();
   }
 
@@ -972,15 +1022,7 @@ export class Game {
     if (!shiftHeld) this.breathLatched = false;
     this.postJerkT = Math.max(0, this.postJerkT - dt);
 
-    // Self glint schedule — you are findable, always.
-    this.glintTimer -= dt;
-    if (this.glintTimer <= 0) {
-      const base = 7;
-      this.glintTimer = base + Math.random() * base;
-      this.playerGlinting = true;
-      setTimeout(() => { this.playerGlinting = false; }, 1000);
-      if (this.net) this.net.send({ t: 'glint' });
-    }
+    this.updateMyGlint(dt);
 
     if (this.bot) {
       this.bot.update(dt);
@@ -1113,6 +1155,7 @@ export class Game {
       this.net && this.enemy.locked ? this.pairOK : null);
     this.hud.rifle(p === 'snipe', 1 - this.boltTimer / BOLT_TIME);
     const k = p + this.me.locked;
+    touchState({ nextPose: this.nextPose, scoped: this.playerScoped, zoom: ZOOM_LABELS[this.zoomIdx], bolt: 1 - this.boltTimer / BOLT_TIME, breath: this.breath });
     if (this.touchKey !== k) { this.touchKey = k; touchPhase(p, this.me.locked); }
   }
 

@@ -1,0 +1,5 @@
+{
+  "name": "Too Many Snipers", "short_name": "Snipers", "start_url": "./", "display": "fullscreen",
+  "background_color": "#14150f", "theme_color": "#12140f",
+  "icons": [{ "src": "assets/icon-180.png", "sizes": "180x180", "type": "image/png" }, { "src": "assets/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }]
+}

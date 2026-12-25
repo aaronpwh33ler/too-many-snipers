@@ -94,32 +94,58 @@ export class Hud {
   hurt() { const f = $('damageFlash'); f.style.transition = 'none'; f.style.opacity = 0.85; requestAnimationFrame(() => { f.style.transition = 'opacity 1.4s'; f.style.opacity = 0; }); }
 }
 
-// Left thumb moves, right thumb looks, buttons do the rest.
+// Left thumb moves while hiding, then steadies and zooms; right thumb aims and
+// fires. Fire, Scope and Lock in can be dragged to keep aiming without lifting.
 export function bindTouch(game, canvas) {
   const stick = $('stick'), nub = stick.firstElementChild;
   $('touch').classList.remove('hidden');
   let moveId = null, lookId = null, ox = 0, oy = 0, lx = 0, ly = 0;
-  const home = () => { Object.assign(stick.style, { left: '', top: '' }); stick.style.left = '96px'; stick.style.top = `${innerHeight - 104}px`; nub.style.transform = ''; stick.style.opacity = ''; };
+  const home = () => { for (const k of ['left', 'top', 'opacity']) stick.style[k] = ''; nub.style.transform = ''; };
   home(); addEventListener('resize', home);
+  const startLook = (e) => { if (lookId === null) { lookId = e.pointerId; lx = e.clientX; ly = e.clientY; } };
   const down = (e) => {
     if (e.pointerType === 'mouse') return;
     e.preventDefault(); canvas.setPointerCapture(e.pointerId);
-    if (moveId === null && e.clientX < innerWidth * 0.42 && game.phase === 'hide' && !game.me.locked) { moveId = e.pointerId; ox = e.clientX; oy = e.clientY; stick.style.left = ox + 'px'; stick.style.top = oy + 'px'; stick.style.opacity = 1; }
-    else if (lookId === null) { lookId = e.pointerId; lx = e.clientX; ly = e.clientY; }
+    if (moveId === null && e.clientX < innerWidth * 0.45 && game.phase === 'hide' && !game.me.locked) { moveId = e.pointerId; ox = e.clientX; oy = e.clientY; stick.style.left = ox + 'px'; stick.style.top = oy + 'px'; stick.style.opacity = 1; }
+    else startLook(e);
   };
   const move = (e) => {
     if (e.pointerId === moveId) {
       let x = (e.clientX - ox) / 52, y = (e.clientY - oy) / 52; const m = Math.hypot(x, y); if (m > 1) { x /= m; y /= m; }
-      nub.style.transform = `translate(${x * 38}px, ${y * 38}px)`; game.stick = { x, y: -y, run: m > 1.45 };
+      nub.style.transform = `translate(${x * 38}px, ${y * 38}px)`; stick.classList.toggle('run', m > 1.45); game.stick = { x, y: -y, run: m > 1.45 };
     } else if (e.pointerId === lookId) { game.look((e.clientX - lx) * 2.1, (e.clientY - ly) * 2.1); lx = e.clientX; ly = e.clientY; }
   };
-  const up = (e) => { if (e.pointerId === moveId) { moveId = null; game.stick = null; home(); } if (e.pointerId === lookId) lookId = null; };
-  canvas.addEventListener('pointerdown', down); canvas.addEventListener('pointermove', move); canvas.addEventListener('pointerup', up); canvas.addEventListener('pointercancel', up);
+  const up = (e) => { if (e.pointerId === moveId) { moveId = null; game.stick = null; stick.classList.remove('run'); home(); } if (e.pointerId === lookId) lookId = null; };
+  const listen = (el) => { el.addEventListener('pointermove', move); el.addEventListener('pointerup', up); el.addEventListener('pointercancel', up); };
+  canvas.addEventListener('pointerdown', down); listen(canvas);
   for (const b of document.querySelectorAll('#touch .tb')) {
-    b.onpointerdown = (e) => { e.preventDefault(); b.setPointerCapture(e.pointerId); game.touchAct(b.dataset.act, true, b); };
-    b.onpointerup = b.onpointercancel = () => game.touchAct(b.dataset.act, false, b);
+    const act = b.dataset.act;
+    b.onpointerdown = (e) => {
+      e.preventDefault(); b.setPointerCapture(e.pointerId); b.classList.add('press');
+      if (act === 'fire' || act === 'scope' || act === 'lock') startLook(e);
+      game.touchAct(act, true);
+    };
+    b.onpointerup = b.onpointercancel = () => { b.classList.remove('press'); game.touchAct(act, false); };
+    listen(b);
   }
   $('btnPause').onclick = () => game.setPaused(true);
+}
+
+const FIGURE = {
+  stand: '<circle cx="12" cy="4" r="2"/><path d="M12 7v8M12 9l-4 4M12 9l4 4M12 15l-3 7M12 15l3 7"/>',
+  crouch: '<circle cx="11" cy="7" r="2"/><path d="M11 10l-1 6h6l1 6M10 16l-4 1 1 5M11 12l5 1"/>',
+  prone: '<circle cx="5" cy="15" r="2"/><path d="M8 16l7 1 7 2M9 16l-3 4M15 17l3-3"/>',
+};
+const last = {};
+/** Live labels on the touch buttons. Each one names what a tap will do. */
+export function touchState({ nextPose, scoped, zoom, bolt, breath }) {
+  if (!isTouch) return;
+  const put = (k, v, f) => { if (last[k] !== v) { last[k] = v; f(v); } };
+  put('pose', nextPose, (p) => { $('poseNext').textContent = { stand: 'Stand up', crouch: 'Crouch', prone: 'Go prone' }[p]; $('poseIcon').innerHTML = FIGURE[p]; });
+  put('scoped', scoped, (v) => { document.body.classList.toggle('on-glass', v); $('scopeWord').textContent = v ? 'Lower' : 'Scope'; });
+  put('zoom', zoom, (v) => { $('zoomWord').textContent = `Zoom ${v}`; });
+  put('bolt', Math.round(bolt * 40) / 40, (v) => { const b = document.querySelector('[data-act=fire]'); b.style.setProperty('--p', v); b.classList.toggle('wait', v < 1); });
+  put('breath', Math.round(breath * 40) / 40, (v) => { const b = document.querySelector('[data-act=breath]'); b.style.setProperty('--p', v); b.classList.toggle('low', v < 0.35); });
 }
 export function touchPhase(phase, locked) {
   if (!isTouch) return;

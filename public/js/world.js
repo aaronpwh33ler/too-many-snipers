@@ -249,6 +249,12 @@ export function buildWorld(seed, mapId = 'canyon', level = null) {
       type, meshes, sight: meshes.map(sightMesh), look: src === g ? meshes : visible(g), penetrable: !!e.penetrable, cx: c.x, cz: c.z, rad: Math.hypot(_box.max.x - _box.min.x, _box.max.z - _box.min.z) / 2,
       y0: _box.min.y, y1: _box.max.y, x: g.position.x, z: g.position.z, r: 0, obb: null, top: e.penetrable ? -Infinity : _box.max.y, solidMesh: !!e.mesh,
     };
+    if (b.look !== meshes) { // sightline culling must cover every leaf as drawn, sway included
+      _box.makeEmpty();
+      for (const m of b.look) { m.updateWorldMatrix(true, false); if (!m.geometry.boundingBox) m.geometry.computeBoundingBox(); _box.union(_b2.copy(m.geometry.boundingBox).applyMatrix4(m.matrixWorld)); }
+      b.y0 = Math.min(b.y0, _box.min.y - 0.2); b.y1 = Math.max(b.y1, _box.max.y + 0.2);
+      for (const x of [_box.min.x, _box.max.x]) for (const z of [_box.min.z, _box.max.z]) b.rad = Math.max(b.rad, Math.hypot(x - b.cx, z - b.cz) + 0.2);
+    }
     if (e.box) {
       // Footprint in the prop's own frame.
       const inv = new THREE.Matrix4().copy(g.matrixWorld).invert(), loc = new THREE.Box3(), mm = new THREE.Matrix4();
@@ -384,8 +390,9 @@ export function buildWorld(seed, mapId = 'canyon', level = null) {
   function clearView(from, to) {
     _d.subVectors(to, from);
     const dist = _d.length(), dx = _d.x, dy = _d.y, dz = _d.z;
-    for (let d = 0.6; d < dist - 0.05; d += 1) {
-      const t = d / dist, grass = d > 2.8 && dist - d > 2.8 ? 0.45 : 0.02; // trampled flat around both players
+    // Fine steps near both players, where a small ridge can fill the view.
+    for (let d = 0.3; d < dist - 0.05; d += d < 8 || dist - d < 8 ? 0.2 : 1) {
+      const t = d / dist, grass = d > 2.8 && dist - d > 2.8 ? 0.45 : 0.04; // trampled flat around both players
       if (getHeight(from.x + dx * t, from.z + dz * t) + grass > from.y + dy * t) return false;
     }
     ray.set(_o.copy(from), _d.divideScalar(dist)); ray.far = dist - 0.03;
@@ -405,6 +412,10 @@ export function buildWorld(seed, mapId = 'canyon', level = null) {
     }
     return true;
   }
+  // For sounds: what a bullet hit, what you are standing on, how far the water is.
+  const typeOf = (mesh) => blockers.find((b) => b.meshes.includes(mesh))?.type || null;
+  const standingOn = (p) => (p.y - getHeight(p.x, p.z) < 0.25 ? (land.paved(p.x / s, p.z / s) > 0.5 || land.road(p.x / s, p.z / s) > 0.7 ? 'stone' : null) : blockers.find((b) => b.top !== -Infinity && Math.abs(b.top - p.y) < 0.4 && overlap(b, p.x, p.z, 0.05))?.type || 'stone');
+  const riverDistance = (p) => (base === 'flat' ? 999 : Math.abs(p.x - land.riverX(p.z / s) * s));
   const eyeOf = (p) => new THREE.Vector3(p.pos.x, p.pos.y + POSE_HEIGHTS[p.pose].eye, p.pos.z);
   const _pt = new THREE.Vector3();
   function showsPart(eye, who, yaw) {
@@ -568,7 +579,7 @@ export function buildWorld(seed, mapId = 'canyon', level = null) {
 
   return {
     group, getHeight, slopeAt, exposureCount, losClear, trace, randomPointOnSide, spawnPointOnSide, resolveCollisions, supportHeight,
-    fairPair, fairFrom, fairCount, nearestFair,
+    mapId, typeOf, standingOn, riverDistance, fairPair, fairFrom, fairCount, nearestFair,
     map, bio, props, blockers, samples, terrain, sun, update, reflect, stopReflecting, dispose, trample,
     environment: (renderer) => skyEnvironment(renderer, dome, bio),
     fog: new THREE.Fog(bio.sky.horizon, bio.fog.near, bio.fog.far), sky: bio.sky.horizon,

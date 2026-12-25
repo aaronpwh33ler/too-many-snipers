@@ -4,6 +4,12 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#12140f">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Snipers">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="manifest" href="./manifest.webmanifest">
+<link rel="apple-touch-icon" href="./assets/icon-180.png">
 <title>Too Many Snipers</title>
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🎯</text></svg>">
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -15,25 +21,31 @@
 
 <div id="menu" class="overlay">
   <div id="backdrop"></div>
-  <div id="menuLeft">
-    <img id="titleArt" src="./assets/title.png" alt="Too Many Snipers">
-    <div class="tabs" role="tablist">
-      <button id="tabBot" class="tab on" role="tab">Vs bot</button>
-      <button id="tabFriend" class="tab" role="tab">Vs friend</button>
-      <a id="btnMapMaker" class="tab" href="editor/">Map maker</a>
+  <img id="titleArt" src="./assets/title.png" alt="Too Many Snipers">
+  <button id="btnSettings" aria-label="Settings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="2.6"/><circle cx="8" cy="17" r="2.6"/></svg></button>
+
+  <div id="showcase">
+    <canvas id="previewCanvas"></canvas>
+    <div class="pickers">
+      <div class="picker"><button id="charPrev" aria-label="Previous operative">&#8249;</button><div><h2>Operative</h2><b id="charName">—</b><p id="charDesc"></p></div><button id="charNext" aria-label="Next operative">&#8250;</button></div>
+      <div class="picker"><button id="gunPrev" aria-label="Previous rifle">&#8249;</button><div><h2>Rifle</h2><b id="gunName">—</b><p id="gunDesc"></p></div><button id="gunNext" aria-label="Next rifle">&#8250;</button></div>
+    </div>
+  </div>
+
+  <div id="play">
+    <div class="modes" role="tablist">
+      <button id="tabBot" class="on" role="tab"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="7.5"/><path d="M12 2v5M12 17v5M2 12h5M17 12h5"/></svg>Solo</button>
+      <button id="tabFriend" role="tab"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="8.5" cy="8" r="3.4"/><path d="M2.5 20c0-4 2.6-6.4 6-6.4s6 2.4 6 6.4M15.5 4.9a3.4 3.4 0 0 1 0 6.2M17.5 14c2.5.8 4 3 4 6"/></svg>With a friend</button>
     </div>
 
-    <div class="field">
-      <h2>Battlefield</h2>
+    <div id="setup">
+      <div class="mapinfo"><b id="mapName"></b><span id="mapDesc"></span></div>
       <div id="mapCards"></div>
-      <select id="selCustom" class="hidden" aria-label="Custom maps"></select>
+      <div class="split">
+        <div><h2>First to</h2><div class="seg" id="segScore"></div></div>
+        <div id="diffField"><h2>Bot skill</h2><div class="seg" id="segDiff"></div></div>
+      </div>
     </div>
-    <div class="field split">
-      <div><h2>First to</h2><div class="seg" id="segScore"></div></div>
-      <div id="diffField"><h2>Bot skill</h2><div class="seg" id="segDiff"></div></div>
-    </div>
-
-    <div class="field inline"><h2>Graphics</h2><div class="seg" id="segGfx"></div></div>
 
     <div id="panelBot"><button id="btnBotStart" class="go">Start match</button></div>
     <div id="panelFriend" class="hidden">
@@ -50,14 +62,14 @@
     </div>
     <p id="netStatus" role="status"></p>
   </div>
+</div>
 
-  <div id="showcase">
-    <canvas id="previewCanvas"></canvas>
-    <div class="pickers">
-      <div class="picker"><button id="charPrev" aria-label="Previous operative">&#8249;</button><div><h2>Operative</h2><b id="charName">—</b><p id="charDesc"></p></div><button id="charNext" aria-label="Next operative">&#8250;</button></div>
-      <div class="picker"><button id="gunPrev" aria-label="Previous rifle">&#8249;</button><div><h2>Rifle</h2><b id="gunName">—</b><p id="gunDesc"></p></div><button id="gunNext" aria-label="Next rifle">&#8250;</button></div>
-    </div>
-  </div>
+<div id="settings" class="overlay veil hidden">
+  <div class="card"><h1>Settings</h1>
+    <div><h2>Graphics</h2><div class="seg" id="segGfx"></div><p id="gfxNote"></p></div>
+    <label class="slide">Volume<input data-set="volume" type="range" min="0" max="1" step="0.05"></label>
+    <label class="slide">Look speed<input data-set="look" type="range" min="0.4" max="2" step="0.05"></label>
+    <button id="btnSettingsDone" class="go">Done</button></div>
 </div>
 
 <div id="loading" class="overlay hidden">
@@ -96,13 +108,13 @@
 
 <div id="touch" class="hidden">
   <div id="stick"><i></i></div>
-  <button data-act="lock" class="tb hide-phase main">Lock in</button>
-  <button data-act="jump" class="tb hide-phase">Jump</button>
-  <button data-act="pose" class="tb hide-phase">Stance</button>
-  <button data-act="fire" class="tb snipe-phase main">Fire</button>
-  <button data-act="scope" class="tb snipe-phase">Scope</button>
-  <button data-act="zoom" class="tb snipe-phase">Zoom</button>
-  <button data-act="breath" class="tb snipe-phase">Breath</button>
+  <button data-act="lock" class="tb hide-phase main"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 11V8a5 5 0 0 1 10 0v3M5 11h14v9H5z"/></svg><span>Lock in</span></button>
+  <button data-act="jump" class="tb hide-phase"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 14l6-7 6 7M6 20l6-7 6 7"/></svg><span>Jump</span></button>
+  <button data-act="pose" class="tb hide-phase"><svg viewBox="0 0 24 24" aria-hidden="true" id="poseIcon"></svg><span id="poseNext">Crouch</span></button>
+  <button data-act="fire" class="tb snipe-phase main"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="7"/><path d="M12 2v6M12 16v6M2 12h6M16 12h6"/></svg><span>Fire</span></button>
+  <button data-act="scope" class="tb snipe-phase"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="2.5"/></svg><span id="scopeWord">Scope</span></button>
+  <button data-act="breath" class="tb snipe-phase scoped-only"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9h11a3 3 0 1 0-3-3M3 13h15a3 3 0 1 1-3 3M3 17h7"/></svg><span>Hold breath</span></button>
+  <button data-act="zoom" class="tb snipe-phase scoped-only"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="6"/><path d="M15 15l6 6M10 7.5v5M7.5 10h5"/></svg><span id="zoomWord">9×</span></button>
 </div>
 
 <div id="poseMenu" class="hidden">
@@ -139,6 +151,8 @@
 
 <div id="resume" class="overlay veil hidden">
   <div class="card"><h1>Paused</h1><p id="pauseNote">The bot waits. A friend won't.</p>
+    <label class="slide">Look speed<input id="setLook" data-set="look" type="range" min="0.4" max="2" step="0.05"></label>
+    <label class="slide">Volume<input id="setVol" data-set="volume" type="range" min="0" max="1" step="0.05"></label>
     <button id="btnResume" class="go">Resume</button><button id="btnQuit" class="alt">Quit to menu</button></div>
 </div>
 <div id="matchEnd" class="overlay veil hidden">

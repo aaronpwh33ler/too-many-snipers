@@ -1,6 +1,7 @@
 // Everything you look at but never interact with: light, sky, water, grass,
 // distant forest, and the batching that makes a dense map cheap to draw.
 import * as THREE from 'three';
+import { getRockPaint, getRockRelief, ROCK_MASK } from './terrain-textures.js';
 import { mulberry32 } from './rng.js';
 import { LOW } from './quality.js';
 import { decimate, softFoliage, windTime, ENV } from './prop-kit.js';
@@ -158,7 +159,7 @@ export function compact(group) {
   const by = new Map(), out = new THREE.Group();
   group.traverse((o) => { if (o.isMesh) (by.get(o.material) || by.set(o.material, []).get(o.material)).push(o); });
   for (const list of by.values()) {
-    const big = list.length === 1 && list[0].geometry.attributes.position.count > 900;
+    const big = list.length === 1 && list[0].geometry.attributes.position.count > 900 && !list[0].geometry.userData.cards;
     if (big) { const m = new THREE.Mesh(LOW ? simplified(list[0].geometry) : list[0].geometry, list[0].material); m.applyMatrix4(list[0].matrixWorld); out.add(m); } else out.add(mergeMeshes(list));
   }
   out.userData = group.userData;
@@ -292,13 +293,24 @@ export function groundMaterial(mapId, bio, map, getTex, getRelief) {
   const G = GROUND[mapId], HI = !LOW;
   const mat = HI ? new THREE.MeshStandardMaterial({ color: 0xffffff, envMapIntensity: ENV }) : new THREE.MeshLambertMaterial({ color: 0xffffff });
   mat.onBeforeCompile = (sh) => {
-    G.tex.forEach((t, i) => { sh.uniforms['t' + i] = { value: getTex(t) }; if (HI) sh.uniforms['r' + i] = { value: getRelief(t) }; });
+    sh.uniforms.rk = { value: getRockPaint() }; if (HI) sh.uniforms.rr = { value: getRockRelief() };
+    G.tex.forEach((t, i) => { if (i === 2) return; sh.uniforms['t' + i] = { value: getTex(t) }; if (HI) sh.uniforms['r' + i] = { value: getRelief(t) }; });
     Object.assign(sh.uniforms, { tint: { value: G.tint.map((c) => new THREE.Vector3(...c)) }, uP: { value: G.patch }, uWater: { value: map.waterY }, uSnow: { value: bio.snowY * map.scale }, uPud: { value: bio.puddles }, uTime: windTime });
     sh.vertexShader = 'attribute vec3 mask; varying vec3 vMask; varying vec3 vWp; varying vec3 vWn;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n vMask = mask; vWp = position; vWn = normal;');
-    sh.fragmentShader = `${HI ? 'uniform sampler2D r0,r1,r2,r3,r4;' : ''} uniform float uPud, uTime; float gRough = .92; vec3 gBend = vec3(0.);
-      uniform sampler2D t0,t1,t2,t3,t4; uniform vec3 tint[5]; uniform float uP,uWater,uSnow; varying vec3 vMask, vWp, vWn;
+    sh.fragmentShader = `${HI ? 'uniform sampler2D r0,r1,r3,r4; uniform highp sampler2DArray rr;' : ''} uniform float uPud, uTime; float gRough = .92; vec3 gBend = vec3(0.);
+      uniform highp sampler2DArray rk; uniform sampler2D t0,t1,t3,t4; uniform vec3 tint[5]; uniform float uP,uWater,uSnow; varying vec3 vMask, vWp, vWn;
       float gh(vec2 p){ p = fract(p*vec2(123.34,456.21)); p += dot(p,p+45.32); return fract(p.x*p.y); }
       float gn(vec2 p){ vec2 i=floor(p), f=fract(p); f=f*f*(3.0-2.0*f); return mix(mix(gh(i),gh(i+vec2(1,0)),f.x),mix(gh(i+vec2(0,1)),gh(i+vec2(1,1)),f.x),f.y); }
+${ROCK_MASK}
+      vec3 rock1(vec2 p, float l, float s, float far, vec2 dx, vec2 dy){
+        ${LOW ? 'float k = 1. / mix(s, s * 2.6, step(.5, far)); return textureGrad(rk, vec3(p * k, l), dx * k, dy * k).rgb;' : `
+        mat2 R = mat2(.8,-.6,.6,.8); float m = l == 1. ? 0. : 1., f = 1. / (s * 3.7); // sandstone stays level, so no rotated copy
+        vec2 q = m > 0. ? R * p : p, qx = m > 0. ? R * dx : dx, qy = m > 0. ? R * dy : dy;
+        return mix(textureGrad(rk, vec3(p / s, l), dx / s, dy / s).rgb, textureGrad(rk, vec3(q * f, l), qx * f, qy * f).rgb, mix(.34, .72, far));`} }
+      // One rock painting projected from three sides. Skips sides that barely face us.
+      vec3 rockAll(vec3 p, vec3 w, float l, float s, float far, vec3 dx, vec3 dy){ vec3 c = vec3(0.); float t = 0.;
+        if (w.x > .06) { c += rock1(p.zy, l, s, far, dx.zy, dy.zy) * w.x; t += w.x; } if (w.z > .06) { c += rock1(p.xy, l, s, far, dx.xy, dy.xy) * w.z; t += w.z; }
+        if (w.y > .06) { c += rock1(p.xz, l, s, far, dx.xz, dy.xz) * w.y; t += w.y; } return c / t; }
       vec3 tile(sampler2D t, vec2 p, float s, float far){ // rotate + rescale a second sample to hide the repeat
         ${LOW ? 'return texture2D(t, p / mix(s, s * 2.6, step(.5, far))).rgb;' : ''}
         vec2 q = mat2(.8,-.6,.6,.8) * p;
@@ -316,8 +328,13 @@ export function groundMaterial(mapId, bio, map, getTex, getRelief) {
       vec3 A = tile(t0, vWp.xz, 5.5, far) * tint[0], B = tile(t1, vWp.xz, 6., far) * tint[1];
       A *= mix(vec3(.78,.86,.8), vec3(1.3,1.16,.86), n1*.65 + n2*.35);
       vec3 bw = pow(abs(wn), vec3(5.)); bw /= bw.x+bw.y+bw.z;      // cliffs are projected from the side
-      vec3 C = (tile(t2, vWp.zy, 12., far)*bw.x + tile(t2, vWp.xy, 12., far)*bw.z + tile(t2, vWp.xz, 12., far)*bw.y) * tint[2];
-      C = mix(C, lum(C) * tint[2] * .95, .3 + .35 * smoothstep(80., 420., dist));   // calm the tile at range
+      vec3 C = vec3(.2); vec2 rm = rockMask(vWp); vec3 rdx = dFdx(vWp), rdy = dFdy(vWp);
+      if (steep > .08) { ${LOW ? 'C = rockAll(vWp, bw, rm.y > .5 ? 2. : rm.x > .5 ? 1. : 0., 11., far, rdx, rdy);' : `
+        C = rockAll(vWp, bw, 0., 12., far, rdx, rdy);
+        if (rm.x > .01) C = mix(C, rockAll(vWp, bw, 1., 9., far, rdx, rdy), rm.x);
+        if (rm.y > .01) C = mix(C, rockAll(vWp, bw, 2., 8., far, rdx, rdy), rm.y);`} }
+      C *= tint[2];
+      C = mix(C, lum(C) * tint[2] * .95, .14 + .3 * smoothstep(80., 420., dist));   // calm the tile at range
       C *= .82 + .34 * smoothstep(.2,.8, gn(vec2(vWp.y*.55 + n1*3., n2*2.)));  // strata
       vec3 D = tile(t3, vWp.xz, 5., far) * tint[3], E = tile(t4, vWp.xz, 7., far) * tint[4];
       float patchy = smoothstep(1.-uP-.13, 1.-uP+.13, n1*.55 + n2*.33 + n3*.12 + steep*.7);
@@ -345,7 +362,8 @@ export function groundMaterial(mapId, bio, map, getTex, getRelief) {
         if (nearN > .01) {
           vec2 a = mix(texture2D(r0, vWp.xz/5.5).xy, texture2D(r1, vWp.xz/6.).xy, max(patchy, shore)); a = mix(a, texture2D(r4, vWp.xz/7.).xy, slab); a = mix(a, texture2D(r3, vWp.xz/5.).xy, rd);
           a = (a * 2. - 1.) * (1. - cl) * (1. - snow);
-          vec2 cz = texture2D(r2, vWp.zy/12.).xy * 2. - 1., cx = texture2D(r2, vWp.xy/12.).xy * 2. - 1., cy = texture2D(r2, vWp.xz/12.).xy * 2. - 1.;
+          float rl = rm.y > .5 ? 2. : rm.x > .5 ? 1. : 0., rs = 1. / (rl == 2. ? 8. : rl == 1. ? 9. : 12.); vec3 rp = vWp * rs, ra = rdx * rs, rb = rdy * rs;
+          vec2 cz = textureGrad(rr, vec3(rp.zy, rl), ra.zy, rb.zy).xy * 2. - 1., cx = textureGrad(rr, vec3(rp.xy, rl), ra.xy, rb.xy).xy * 2. - 1., cy = textureGrad(rr, vec3(rp.xz, rl), ra.xz, rb.xz).xy * 2. - 1.;
           gBend = vec3(a.x, 0., a.y) + cl * 1.5 * (vec3(0., cz.y, cz.x) * bw.x + vec3(cx.x, cx.y, 0.) * bw.z + vec3(cy.x, 0., cy.y) * bw.y);
           gBend *= nearN * .85; } }` : ''}
       float bump = lum(col);
@@ -355,6 +373,6 @@ export function groundMaterial(mapId, bio, map, getTex, getRelief) {
         vec3 gr = sign(det) * (bx * r1 + by * r2);
         normal = normalize(abs(det) * normal - gr * .4 * (1. - smoothstep(6., 45., dist)) * (1.-snow)); }`).replace('#include <roughnessmap_fragment>', 'float roughnessFactor = gRough;');
   };
-  mat.customProgramCacheKey = () => 'tms-ground3' + LOW;
+  mat.customProgramCacheKey = () => 'tms-ground4' + LOW;
   return mat;
 }

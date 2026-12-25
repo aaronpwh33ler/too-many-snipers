@@ -6,7 +6,9 @@
 
 import * as THREE from 'three';
 import { mulberry32 } from './rng.js';
-import { surf, box, part, boxGeo, gableGeo, shrubGeo, softFoliage, addSway, addTranslucency, ENV } from './prop-kit.js';
+import { surf, box, part, boxGeo, gableGeo, shrubGeo, softFoliage, addSway, addTranslucency, sprigTex, leafDetail, rockDetail, ENV } from './prop-kit.js';
+import { LOW } from './quality.js';
+import { getRockPaint, ROCK_MASK, terrainTexturesReady } from './terrain-textures.js';
 import { GLTFLoader } from '../lib/GLTFLoader.js';
 
 // ---------------- Real prop models (Meshy GLBs in /assets/props) ----------------
@@ -430,7 +432,7 @@ export function makeFence() {
 }
 
 const PLANT = shrubGeo(77, { lobes: 3, cards: 34, spread: 0.36, leaf: 0.24 });
-export const leafMat = softFoliage(new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide }), 0.012);
+export const leafMat = softFoliage(new THREE.MeshLambertMaterial({ color: LOW ? 0xc9d8a4 : 0xffffff, vertexColors: true, side: THREE.DoubleSide, map: sprigTex(), alphaTest: 0.5 }), 0.012);
 export function makePlanter() {
   const g = new THREE.Group();
   box(g, 1.5, 0.55, 0.75, surf(0xb9b1a2, 'plain'), 0, 0.28, 0, 2); box(g, 1.6, 0.1, 0.85, surf(0xd0c9ba), 0, 0.55, 0);
@@ -446,7 +448,7 @@ export function makeBench() {
   return g;
 }
 
-const TUFT = shrubGeo(5, { lobes: 1, cards: 26, leaf: 0.5, hi: 0x9aa850 });
+const TUFT = shrubGeo(5, { lobes: 1, cards: 26, leaf: 0.5, hi: 0xc6d676 });
 export function makeTuft(rand) { const g = new THREE.Group(); part(g, TUFT, leafMat).scale.setScalar(0.5 + rand() * 0.25); return g; }
 export function makePebble(rand) {
   const r = 0.2 + rand() * 0.3, g = new THREE.Group(), inst = modelInstance('rockCluster', { width: r * 2.4 });
@@ -455,7 +457,7 @@ export function makePebble(rand) {
 }
 
 // --- wild cover ---
-const SHRUBS = [11, 23, 37].map((s, i) => shrubGeo(s, { lobes: 4 + (i % 2), hi: [0x7f9c40, 0x93a148, 0x6c8f3e][i] }));
+const SHRUBS = [11, 23, 37].map((s, i) => shrubGeo(s, { lobes: 4 + (i % 2), hi: [0xc0dc72, 0xd4dc7a, 0xa6cc6a][i] }));
 const LEAN_SHRUB = new THREE.SphereGeometry(1, 8, 6);
 export function makeBush(rand) {
   const g = new THREE.Group(), s = 1.05 + rand() * 0.75, i = (rand() * 3) | 0;
@@ -570,7 +572,14 @@ export function enableSway() {
   for (const key of ['pine', 'cityTree']) propModels[key]?.traverse((o) => {
     if (!o.isMesh || o.material.userData.sway) return;
     o.material.userData.sway = true;
-    o.material.onBeforeCompile = (sh) => { addSway(sh, 0.006); addTranslucency(sh, 0.8); };
-    o.material.customProgramCacheKey = () => 'tree-sway';
+    o.material.onBeforeCompile = (sh) => { addSway(sh, 0.006); addTranslucency(sh, 0.8); leafDetail(sh, key === 'pine' ? 'needle' : 'leaf'); };
+    o.material.customProgramCacheKey = () => 'tree-sway' + key;
+  });
+  if (terrainTexturesReady()) for (const key of ['rock', 'rockCluster']) propModels[key]?.traverse((o) => {
+    if (!o.isMesh || o.material.userData.painted) return;
+    o.material.userData.painted = true;
+    o.material.onBeforeCompile = (sh) => rockDetail(sh, getRockPaint(), ROCK_MASK);
+    o.material.customProgramCacheKey = () => 'painted-rock';
+    o.material.needsUpdate = true;
   });
 }

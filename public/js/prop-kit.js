@@ -206,10 +206,12 @@ export function softFoliage(mat, sway = 0) {
     sh.uniforms.uTime = windTime;
     sh.fragmentShader = sh.fragmentShader.replace('#include <normal_fragment_begin>',
       'vec3 normal = normalize( vNormal );\nvec3 nonPerturbedNormal = normal;');
+    // Mipmaps wash alpha out; keep the same share of leaf at every distance.
+    if (mat.map) sh.fragmentShader = sh.fragmentShader.replace('#include <alphatest_fragment>', 'diffuseColor.a = smoothstep(0., 1., (diffuseColor.a - mix(.5, .3, smoothstep(12., 70., length(vViewPosition)))) / max(fwidth(diffuseColor.a), .001) + .5);\n#include <alphatest_fragment>');
     if (sway) addSway(sh, sway);
     addTranslucency(sh);
   };
-  mat.customProgramCacheKey = () => 'foliage' + sway;
+  mat.customProgramCacheKey = () => 'foliage2' + sway + !!mat.map;
   return mat;
 }
 // Subsurface scattering for leaves: sunlight that enters the far side of a thin
@@ -253,10 +255,42 @@ export function addSway(sh, amount) {
     #include <project_vertex>`);
 }
 
-/** Leaf-card shrub: pointed quads over a few lobes, dark core to bright tips. */
-export function shrubGeo(seed, { lobes = 4, cards = 62, spread = 0.62, leaf = 0.34, lo = 0x26401a, hi = 0x7f9c40 } = {}) {
-  const r = mulberry32(seed), P = [], N = [], C = [], I = [];
-  const a = new THREE.Color(lo), b = new THREE.Color(hi), c = new THREE.Color();
+/** Painted sprigs, 2 x 2 variants: a stem of overlapping leaves with midribs.
+ *  Grey-green so vertex colours tint them; alpha cuts out the outline. */
+export const sprigTex = once(() => {
+  const N = 256, S = N * 2, mk = () => { const c = document.createElement('canvas'); c.width = c.height = S; return c.getContext('2d', { willReadFrequently: true }); };
+  const col = mk(), al = mk(), r = mulberry32(91);
+  col.fillStyle = '#8f8f86'; col.fillRect(0, 0, S, S); al.fillStyle = '#000'; al.fillRect(0, 0, S, S);
+  const leaf = (x, y, ang, len, wid, tone, shape) => {
+    for (const g of [col, al]) {
+      g.save(); g.translate(x, y); g.rotate(ang);
+      const path = (k) => { g.beginPath(); g.moveTo(0, 0); g.bezierCurveTo(wid * k, -len * shape, wid * 0.8 * k, -len * 0.72, 0, -len * (0.94 + 0.06 * k)); g.bezierCurveTo(-wid * 0.8 * k, -len * 0.72, -wid * k, -len * shape, 0, 0); };
+      if (g === al) { g.fillStyle = '#fff'; path(1); g.fill(); g.restore(); continue; }
+      const c = (v, a = 1) => `rgba(${v},${v},${v * 0.94},${a})`;
+      g.fillStyle = c(tone * 0.42); path(1.0); g.fill();                                   // dark painted outline
+      const gr = g.createLinearGradient(-wid, 0, wid, -len * 0.3); gr.addColorStop(0, c(Math.min(255, tone * 1.12))); gr.addColorStop(0.5, c(tone * 0.92)); gr.addColorStop(0.52, c(tone * 0.74)); gr.addColorStop(1, c(tone * 0.6));
+      g.fillStyle = gr; path(0.86); g.fill();                                              // one half lit, one in shade
+      g.save(); path(0.86); g.clip(); g.lineWidth = 1.6; g.strokeStyle = c(Math.min(255, tone * 1.25), 0.5);
+      for (let k = 1; k < 6; k++) for (const sd of [-1, 1]) { const q = -len * k / 6.5; g.beginPath(); g.moveTo(0, q); g.quadraticCurveTo(sd * wid * 0.4, q - len * 0.05, sd * wid, q - len * 0.16); g.stroke(); }
+      g.lineWidth = 3; g.strokeStyle = c(Math.min(255, tone * 1.35), 0.85); g.beginPath(); g.moveTo(0, 0); g.lineTo(0, -len * 0.9); g.stroke(); g.restore(); g.restore();
+    }
+  };
+  for (let v = 0; v < 4; v++) {
+    const ox = (v % 2) * N, oy = (v >> 1) * N, cx = ox + N / 2, pairs = [4, 5, 4, 6][v], w = [25, 19, 30, 15][v], L = [84, 78, 76, 72][v], shape = [0.32, 0.42, 0.2, 0.5][v];
+    for (const g of [col, al]) { g.save(); g.beginPath(); g.rect(ox + 3, oy + 3, N - 6, N - 6); g.clip(); g.strokeStyle = g === al ? '#fff' : '#57513f'; g.lineWidth = 6; g.beginPath(); g.moveTo(cx, oy + N - 4); g.lineTo(cx, oy + 70); g.stroke(); }
+    for (let k = 0; k < pairs; k++) { const f = k / (pairs - 1), y = oy + N - 26 - f * 134; for (const sd of r() < 0.5 ? [-1, 1] : [1, -1]) leaf(cx, y + r() * 12, sd * (1.24 - f * 0.55 + r() * 0.25), L * (1.12 - f * 0.28), w, 176 + f * 44 + r() * 26, shape); }
+    leaf(cx, oy + 92, (r() - 0.5) * 0.2, L * 1.02, w, 238, shape);
+    for (const g of [col, al]) g.restore();
+  }
+  const c = col.getImageData(0, 0, S, S).data, a = al.getImageData(0, 0, S, S).data, d = new Uint8Array(S * S * 4);
+  for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) { const i = (y * S + x) * 4, o = ((S - 1 - y) * S + x) * 4; d[o] = c[i]; d[o + 1] = c[i + 1]; d[o + 2] = c[i + 2]; d[o + 3] = a[i]; }
+  const t = dataTex(d, S, S); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; return t;
+});
+
+/** Shrub made of sprig cards over a few lobes, dark core to bright tips. */
+export function shrubGeo(seed, { lobes = 4, cards = 62, spread = 0.62, leaf = 0.34, lo = 0x44682c, hi = 0xc0dc72 } = {}) {
+  const r = mulberry32(seed), P = [], N = [], C = [], U = [], I = [];
+  const a = new THREE.Color(lo), b = new THREE.Color(hi), dry = new THREE.Color(0xe0b050), c = new THREE.Color();
   const dir = new THREE.Vector3(), t = new THREE.Vector3(), bt = new THREE.Vector3(), p = new THREE.Vector3();
   for (let l = 0; l < lobes; l++) {
     const an = (l / lobes) * 6.283 + r(), rad = l ? spread * (0.7 + r() * 0.4) : 0;
@@ -264,13 +298,18 @@ export function shrubGeo(seed, { lobes = 4, cards = 62, spread = 0.62, leaf = 0.
     for (let k = 0; k < cards; k++) {
       const y = 1 - 1.55 * ((k + r()) / cards), q = Math.sqrt(Math.max(0, 1 - y * y)), h = k * 2.4 + r();
       dir.set(Math.cos(h) * q, y, Math.sin(h) * q);
-      p.set(cx, cy, cz).addScaledVector(dir, R * (0.72 + r() * 0.3));
+      p.set(cx, cy, cz).addScaledVector(dir, R * (0.62 + r() * 0.3));
       if (p.y < 0.03) p.y = 0.03 + r() * 0.1;
-      t.set(r() - 0.5, r() - 0.2, r() - 0.5).cross(dir).normalize(); bt.crossVectors(dir, t).addScaledVector(dir, 0.55).normalize();
-      const s = leaf * (0.7 + r() * 0.6), i = P.length / 3;
-      const push = (u, v, w) => { P.push(p.x + t.x * u + bt.x * v, p.y + t.y * u + bt.y * v, p.z + t.z * u + bt.z * v);
-        N.push(dir.x * 0.8, dir.y * 0.7 + 0.45, dir.z * 0.8); c.copy(a).lerp(b, Math.min(1, Math.max(0, (p.y / (cy + R)) * 0.75 + w))); C.push(c.r, c.g, c.b); };
-      const j = r() * 0.22; push(0, -s * 0.5, j - 0.15); push(s * 0.42, 0, j); push(0, s * 0.8, j + 0.22); push(-s * 0.42, 0, j);
+      t.set(r() - 0.5, r() - 0.2, r() - 0.5).cross(dir).normalize(); bt.crossVectors(dir, t).addScaledVector(dir, 0.75).normalize();
+      if (bt.y < -0.35) bt.y *= -0.5; // sprigs reach up and out, not into the soil
+      const s = leaf * (1.15 + r() * 0.7), i = P.length / 3, cell = (r() * 4) | 0, u0 = (cell % 2) / 2, v0 = (cell >> 1) / 2, warm = r() < 0.07 ? 0.65 : r() * 0.16, tone = 0.88 + r() * 0.24;
+      const push = (u, v, w, x, z) => {
+        const py = p.y + t.y * u + bt.y * v + dir.y * w; P.push(p.x + t.x * u + bt.x * v + dir.x * w, Math.max(0.01, py), p.z + t.z * u + bt.z * v + dir.z * w);
+        N.push(dir.x * 0.8 + t.x * (x - 0.5) * 0.7, dir.y * 0.7 + 0.45, dir.z * 0.8 + t.z * (x - 0.5) * 0.7);
+        c.copy(a).lerp(b, Math.min(1, Math.max(0, (py / (cy + R)) * 0.72 + z * 0.3))).lerp(dry, warm).multiplyScalar(tone); C.push(c.r, c.g, c.b);
+        U.push(u0 + (0.012 + x * 0.976) / 2, v0 + (0.012 + z * 0.976) / 2);
+      };
+      const j = r() * 0.05; push(-s * 0.58, -s * 0.45, 0, 0, 0); push(s * 0.58, -s * 0.45, 0, 1, 0); push(s * 0.58, s * 0.75, j - s * 0.16, 1, 1); push(-s * 0.58, s * 0.75, j - s * 0.16, 0, 1);
       I.push(i, i + 1, i + 2, i, i + 2, i + 3);
     }
   }
@@ -278,9 +317,68 @@ export function shrubGeo(seed, { lobes = 4, cards = 62, spread = 0.62, leaf = 0.
   g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3));
   g.setAttribute('normal', new THREE.Float32BufferAttribute(N, 3));
   g.setAttribute('color', new THREE.Float32BufferAttribute(C, 3));
-  g.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array(P.length / 3 * 2), 2));
-  g.setIndex(I);
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(U, 2));
+  g.setIndex(I); g.userData.cards = true;
   return g;
+}
+
+// ---------------- Painted detail laid over the tree and rock models ----------------
+// Strokes that read as needles or layered leaves up close and fade out far away.
+const strokes = (kind) => once(() => {
+  const S = 512, cv = document.createElement('canvas'); cv.width = cv.height = S; const g = cv.getContext('2d'), r = mulberry32(kind === 'needle' ? 5 : 6);
+  g.fillStyle = '#505050'; g.fillRect(0, 0, S, S);
+  const rows = kind === 'needle' ? 26 : 15, per = kind === 'needle' ? 34 : 15;
+  for (let y = 0; y < rows; y++) for (let k = 0; k < per; k++) {
+    const x = (k + r() + (y % 2) * 0.5) * S / per, py = (y + r() * 0.7) * S / rows, a = (r() - 0.5) * (kind === 'needle' ? 0.9 : 1.1), v = 105 + r() * 125, L = S / rows * (kind === 'needle' ? 2.5 : 2.1), W = kind === 'needle' ? 3.4 : S / per * 0.42;
+    for (const ox of [0, -S, S]) for (const oy of [0, -S]) {
+      g.save(); g.translate(x + ox, py + oy); g.rotate(a);
+      const f = g.createLinearGradient(0, 0, 0, L); f.addColorStop(0, `rgb(${v * 0.5},${v * 0.5},${v * 0.5})`); f.addColorStop(1, `rgb(${v},${v},${v})`);
+      g.beginPath(); g.moveTo(0, 0); g.quadraticCurveTo(W * 1.3, L * 0.5, 0, L); g.quadraticCurveTo(-W * 1.3, L * 0.5, 0, 0); g.fillStyle = f; g.fill();
+      if (kind !== 'needle') { g.lineWidth = 1.2; g.strokeStyle = 'rgba(20,20,20,.45)'; g.stroke(); g.strokeStyle = 'rgba(255,255,255,.35)'; g.beginPath(); g.moveTo(0, 2); g.lineTo(0, L * 0.85); g.stroke(); }
+      g.restore();
+    }
+  }
+  return tileable(new THREE.CanvasTexture(cv));
+});
+const needles = strokes('needle'), foliage = strokes('leaf');
+const WORLD_VARYINGS = `
+  { vec4 lw = vec4(position, 1.); vec3 ln = normal;
+    #ifdef USE_INSTANCING
+      lw = instanceMatrix * lw; ln = mat3(instanceMatrix) * ln;
+    #endif
+    vLw = (modelMatrix * lw).xyz; vLn = normalize(mat3(modelMatrix) * ln); }`;
+const TRIPLANAR = 'vec3 tw = pow(abs(normalize(vLn)), vec3(4.)); tw /= tw.x + tw.y + tw.z;';
+// Emboss: tilt the shading normal along the screen-space slope of `h`.
+const EMBOSS = (h, k) => `#include <normal_fragment_maps>
+  { vec3 dpx = dFdx(-vViewPosition), dpy = dFdy(-vViewPosition); float bx = dFdx(${h}), by = dFdy(${h}); vec3 e1 = cross(dpy, normal), e2 = cross(normal, dpx); float det = dot(dpx, e1);
+    vec3 gr = sign(det) * (bx * e1 + by * e2); normal = normalize(abs(det) * normal - gr * ${k} * detailFade); }`;
+export function leafDetail(sh, kind) {
+  sh.uniforms.uLeafT = { value: (kind === 'needle' ? needles : foliage)() };
+  sh.vertexShader = 'varying vec3 vLw, vLn;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>' + WORLD_VARYINGS);
+  const s = kind === 'needle' ? '.62' : '.8';
+  sh.fragmentShader = 'uniform sampler2D uLeafT; varying vec3 vLw, vLn; float leafH = 0., detailFade = 0.;\n' + sh.fragmentShader.replace('#include <map_fragment>', `#include <map_fragment>
+    { ${TRIPLANAR} vec3 q = vLw * ${s}; detailFade = 1. - smoothstep(30., 110., length(vViewPosition));
+      float d = texture2D(uLeafT, q.zy).r * tw.x + texture2D(uLeafT, q.xy).r * tw.z + texture2D(uLeafT, q.xz).r * tw.y;
+      vec3 b = diffuseColor.rgb; float leafy = max(smoothstep(.0, .05, b.g - b.r), smoothstep(.22, .4, b.r)); // leaves, not bark
+      float broad = texture2D(uLeafT, q.xy * .09 + q.zy * .07).r;                                             // big soft patches of tone
+      diffuseColor.rgb *= mix(1., mix(.42, 1.75, smoothstep(.12, .85, d)), leafy * mix(.35, 1., detailFade));
+      diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.32, 1.12, .62), leafy * smoothstep(.45, .7, broad) * .55);
+      leafH = d * leafy; }`).replace('#include <normal_fragment_maps>', EMBOSS('leafH', '.05'));
+}
+/** Paint boulders with the same three noise-mixed rocks as the cliffs. */
+export function rockDetail(sh, paint, maskGLSL) {
+  sh.uniforms.rk = { value: paint };
+  sh.vertexShader = 'varying vec3 vLw, vLn;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>' + WORLD_VARYINGS);
+  sh.fragmentShader = `uniform highp sampler2DArray rk; varying vec3 vLw, vLn; float rockH = 0., detailFade = 0.;
+    float gh(vec2 p){ p = fract(p*vec2(123.34,456.21)); p += dot(p,p+45.32); return fract(p.x*p.y); }
+    float gn(vec2 p){ vec2 i=floor(p), f=fract(p); f=f*f*(3.0-2.0*f); return mix(mix(gh(i),gh(i+vec2(1,0)),f.x),mix(gh(i+vec2(0,1)),gh(i+vec2(1,1)),f.x),f.y); }
+    ${maskGLSL}
+    vec3 rock3(vec3 q, vec3 w, float l){ return texture(rk, vec3(q.zy, l)).rgb * w.x + texture(rk, vec3(q.xy, l)).rgb * w.z + texture(rk, vec3(q.xz, l)).rgb * w.y; }
+  ` + sh.fragmentShader.replace('#include <map_fragment>', `#include <map_fragment>
+    { ${TRIPLANAR} detailFade = 1. - smoothstep(40., 150., length(vViewPosition)); vec2 m = rockMask(vLw * 2.3); vec3 q = vLw / 5.6;
+      vec3 c = rock3(q, tw, 0.); c = mix(c, rock3(q * 1.25, tw, 1.), m.x); c = mix(c, rock3(q * 1.1, tw, 2.), m.y);
+      float base = dot(diffuseColor.rgb, vec3(.3, .59, .11));                    // keep the model's own light and shade
+      diffuseColor.rgb = mix(diffuseColor.rgb, c * clamp(base * 3.4, .5, 1.9), .7); rockH = dot(c, vec3(.33)); }`).replace('#include <normal_fragment_maps>', EMBOSS('rockH', '.1'));
 }
 
 /** Vertex-clustered copy of a mesh for distant instances (keeps UVs). */

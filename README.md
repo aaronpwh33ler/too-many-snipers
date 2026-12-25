@@ -9,7 +9,7 @@ Play against a bot, or host a room and play a friend over WebSocket.
 
 ---
 
-> **Map editor:** `/editor/` (linked from the menu as *Map maker*) authors
+> **Map editor:** `/editor/` (parked: not linked from the menu for now) authors
 > `tms-level-v1` files against the real engine. Committed maps live in
 > [`public/maps/`](public/maps/); see [§9](#9-map-editor-and-level-files).
 
@@ -79,7 +79,8 @@ bundler, no npm dependencies beyond `ws`.
 | `public/js/bot.js` | The AI opponent: scan → detect → aim → fire, with difficulty presets. |
 | `public/js/rng.js` | `mulberry32` seeded PRNG + value-noise `fbm`. The source of all determinism. |
 | `public/js/net.js` | Two-player link: WebSocket relay or direct WebRTC. |
-| `public/js/audio.js` | All SFX synthesized at runtime via WebAudio — no audio assets. |
+| `public/js/audio.js` | Recorded sounds from `public/assets/sfx/` (sources in its `CREDITS.txt`), placed in 3D with map echo and sound-travel delay. |
+| `public/js/settings.js` | Volume and look speed, kept in the browser. |
 | `public/lib/three.module.js` | Three.js r160, vendored. |
 
 ---
@@ -112,10 +113,10 @@ freezes the sway completely but drains a reserve over `BREATH_HOLD = 1.7 s`; emp
 it and the reticle jerks, then breathes hard (`postJerk`) for 2 s. Reserve refills
 over `BREATH_RECOVER = 5 s`.
 
-**Glints:** every few seconds each player's scope emits a glint — a flash visible
-to anyone with line-of-sight. Being in a forced-exposed (illegal) spot doubles
-your glint frequency. Firing produces a bright muzzle flash that gives your
-position away.
+**Glints:** your scope only glints while you are scoped in and holding your aim
+within about 4 degrees (`GLINT_CONE`) of the other player, at most every
+`GLINT_EVERY = 2.4 s`. The bot follows the same rule. Firing produces a bright
+muzzle flash that gives your position away.
 
 **Poses** (`stand` / `crouch` / `prone`) set eye and head heights and movement
 speed. Prone is a tiny silhouette but often can't reach the minimum exposure a
@@ -289,9 +290,9 @@ the guest builds the same map.
 
 ## 9. Map editor and level files
 
-Open `/editor/`. Maps auto-save in the browser and appear in the game menu on the
-same device; export the file or commit it to `public/maps/` to share it. For static
-hosting also add the filename to `public/api/maps`.
+Open `/editor/`. Maps auto-save in the browser; export the file or commit it to
+`public/maps/` to keep it. The game menu does not list custom maps for now, though
+the engine still plays them when a match carries a `level`.
 
 ```jsonc
 {
