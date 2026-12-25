@@ -309,10 +309,14 @@ export class Game {
     $('btnResume').onclick = () => this.requestLock();
   }
 
-  requestLock() {
+  requestLock(retry = true) {
     if (isTouch) { this.setPaused(false); return; }
     // Rejects if the browser wants a fresh click first; the pause card asks for one.
-    this.renderer.domElement.requestPointerLock()?.catch?.(() => this.onLockChange());
+    // It also refuses for about a second after Esc, so try once more by itself.
+    this.renderer.domElement.requestPointerLock()?.catch?.(() => {
+      if (retry && !this.destroyed) setTimeout(() => this.requestLock(false), 1300);
+      else this.onLockChange();
+    });
   }
 
   setPaused(on) {
