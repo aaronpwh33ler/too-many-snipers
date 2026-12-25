@@ -46,6 +46,7 @@ const GEN1 = {
   quarry: { base: -16, amp: 80, pw: 1.7, carve: 3, rough: 0.9, wallNoise: 0.06 },
 };
 
+const SWAY = 0.09; // metres of clearance a sightline needs past foliage
 const STEP_UP = 0.6; // tallest ledge you can walk onto
 
 // Grid lines: 2 m cells over the arena, stretching out to the horizon.
@@ -392,6 +393,15 @@ export function buildWorld(seed, mapId = 'canyon', level = null) {
     for (const b of blockers) {
       if (b.y0 > hi || b.y1 < lo || !nearSeg(b, from.x, from.z, dx, dz, l2)) continue;
       for (const m of b.look) if (ray.intersectObject(m, false).length) return false;
+      if (!b.penetrable) continue;
+      // Leaves sway: a gap only counts if it stays open when they move.
+      const f = SWAY / Math.sqrt(l2 || 1);
+      for (const [side, up] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        ray.ray.origin.set(from.x - dz * f * side, from.y + SWAY * up, from.z + dx * f * side);
+        const hit = b.look.some((m) => ray.intersectObject(m, false).length);
+        if (hit) return false;
+      }
+      ray.ray.origin.copy(from);
     }
     return true;
   }
