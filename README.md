@@ -68,6 +68,7 @@ bundler, no npm dependencies beyond `ws`.
 | `public/js/mapgen.js` | Layouts: turns a landform into forests, streets, yards and benches. Outputs level-file props. |
 | `public/js/props-catalog.js`, `prop-kit.js` | Prop builders, their collision rules (`CATALOG`), painted textures and geometry helpers. |
 | `public/js/scenery.js` | Visual only: lights, sky, water, grass, ground shader, instancing and level of detail. |
+| `public/js/post.js`, `quality.js` | High-tier image pipeline and the Fast / High switch (see below). |
 | `public/js/hud.js`, `public/ui.css` | HUD, compass, scope, touch controls; all interface styling. |
 | `public/js/rigged.js` | Character and rifle GLBs, fetched on demand. |
 | `public/editor/` | The map editor. |
@@ -165,6 +166,18 @@ what you see is exactly what blocks you. It is built in order from:
 `gen` picks the landform version. Levels without a `gen` field predate version 2
 and keep the original smooth slope, so their props stay where they were placed.
 **If you change a gen 2 profile, bump `GEN` and keep the old one**, or saved maps shift.
+
+### Graphics tiers
+
+*High* (desktop default) uses physically based materials with normal and roughness
+maps derived from the painted textures (`reliefOf`), sky reflections, planar water
+reflections, caustics, puddles and leaf translucency. `post.js` then adds ambient
+occlusion, height mist, light shafts and bloom before ACES tone mapping. *Fast* (phone
+default) keeps the matte materials and tone maps straight to the screen. If frame rate
+drops, a match lowers resolution first, then reflections, then occlusion.
+
+Two rules keep it fair: mist thins through a scope, and `addRim` is only for your own
+rifle and the menu, never an opponent.
 
 ---
 

@@ -7,6 +7,9 @@ import { buildSoldier, buildGun, POSE_HEIGHTS, GUNS, CHAR_COLORS, charById } fro
 import { riggedReady, buildRigged, gunsReady, buildRealGun, loadCharacter, loadGun } from './rigged.js';
 import { Hud, isTouch, bindTouch, touchPhase } from './hud.js';
 import { Bot } from './bot.js';
+import { LOW } from './quality.js';
+import { Post } from './post.js';
+import { addRim } from './prop-kit.js';
 import * as sfx from './audio.js';
 
 const HIDE_TIME = 30;
@@ -36,9 +39,9 @@ export class Game {
     this.net = opts.net || null;
 
     // --- Renderer / scene ---
-    this.renderer = new THREE.WebGLRenderer({ antialias: true });
+    this.renderer = new THREE.WebGLRenderer({ antialias: LOW, powerPreference: 'high-performance' });
     this.renderer.setSize(window.innerWidth, window.innerHeight);
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, isTouch ? 1.5 : 2));
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, LOW ? 1.5 : 2));
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     document.body.appendChild(this.renderer.domElement);
@@ -52,6 +55,10 @@ export class Game {
     this.scene.fog = this.world.fog;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = this.world.bio.exposure;
+    if (!LOW) {
+      this.scene.environment = this.world.environment(this.renderer);
+      this.post = new Post(this.renderer, this.world);
+    }
     this.scene.add(this.world.group);
     this.buildTeamMarkers();
     this.scene.updateMatrixWorld(true);
@@ -95,6 +102,7 @@ export class Game {
     this.gunAdsPos = new THREE.Vector3(0.02, -0.15, -0.48);
     this.viewGun.position.copy(this.gunHipPos);
     this.viewGun.rotation.y = this.viewGunFlip + 0.06;
+    addRim(this.viewGun, this.world.bio.sky.mid, 0.55);
     this.viewGun.traverse((o) => { o.castShadow = false; }); // no giant first-person shadows
     this.camera.add(this.viewGun);
     this.scene.add(this.camera);
@@ -222,6 +230,7 @@ export class Game {
 
   spawnSprite(texture, pos, scale, ttl, additive = true) {
     const mat = new THREE.SpriteMaterial({
+      color: new THREE.Color().setScalar(additive && this.post ? 5 : 1), // bright enough to bloom
       map: texture, transparent: true, depthWrite: false,
       blending: additive ? THREE.AdditiveBlending : THREE.NormalBlending,
     });
@@ -235,7 +244,7 @@ export class Game {
 
   spawnTracer(from, to) {
     const geo = new THREE.BufferGeometry().setFromPoints([from, to]);
-    const mat = new THREE.LineBasicMaterial({ color: 0xffe8a0, transparent: true, opacity: 0.95 });
+    const mat = new THREE.LineBasicMaterial({ color: new THREE.Color(0xffe8a0).multiplyScalar(this.post ? 5 : 1), transparent: true, opacity: 0.95 });
     const line = new THREE.Line(geo, mat);
     this.scene.add(line);
     this.tracers.push({ line, ttl: 0.4 });
@@ -279,6 +288,7 @@ export class Game {
       this.camera.aspect = window.innerWidth / window.innerHeight;
       this.camera.updateProjectionMatrix();
       this.renderer.setSize(window.innerWidth, window.innerHeight);
+      this.post?.resize();
     };
     this.onLockChange = () => {
       if (isTouch || this.destroyed) return;
@@ -482,7 +492,7 @@ export class Game {
   ensureBotVisible() {
     if (!this.bot) return;
     const myEye = new THREE.Vector3(this.me.feet.x, this.me.feet.y + POSE_HEIGHTS[this.myPose].eye, this.me.feet.z);
-    const botHead = POSE_HEIGHTS[this.bot.pose].head;
+    let botHead = POSE_HEIGHTS[this.bot.pose].head;
     const seesSpot = (p) => {
       const head = new THREE.Vector3(p.x, p.y + botHead, p.z);
       const chest = new THREE.Vector3(p.x, p.y + botHead * 0.55, p.z);
@@ -500,6 +510,19 @@ export class Game {
       const score = exp + Math.random() * 1.5 - dist * 0.004; // low exposure + far = sneaky
       if (score < bestScore) { bestScore = score; best = p; }
       if (considered >= 25) break; // enough visible candidates surveyed
+    }
+    // Peering out through a narrow gap, random spots may all miss it. Stand the
+    // bot up at one of the lookout points your own cover check was made against.
+    if (!best) {
+      this.bot.pose = 'stand';
+      botHead = POSE_HEIGHTS.stand.head;
+      const posts = this.world.samples[String(-this.sideSign)];
+      for (let ring = 0; ring < 6 && !best; ring++) for (const e of posts) {
+        const p = e.clone(), a = Math.random() * 6.283;
+        p.x += Math.cos(a) * ring * 1.5; p.z += Math.sin(a) * ring * 1.5;
+        p.y = this.world.getHeight(p.x, p.z);
+        if (seesSpot(p)) { best = p; break; }
+      }
     }
     if (best) {
       this.enemy.pos.copy(best);
@@ -733,10 +756,16 @@ export class Game {
     this.slow = (this.slow ?? 1 / 60) * 0.98 + raw * 0.02;
     this.sinceTune = (this.sinceTune || 0) + 1;
     const pr = this.renderer.getPixelRatio();
-    if (this.sinceTune > 100 && this.slow > 1 / 36 && pr > 0.7) {
-      this.renderer.setPixelRatio(Math.max(0.7, pr * 0.82));
-      this.sinceTune = 0; this.slow = 1 / 60;
-    }
+    if (this.sinceTune <= 100 || this.slow <= 1 / 36) return;
+    // Resolution first, then the costliest effects, then resolution again.
+    const p = this.post;
+    if (pr > 1) this.renderer.setPixelRatio(Math.max(1, pr * 0.8));
+    else if (p && !this.noMirror) { this.noMirror = true; this.world.stopReflecting(); }
+    else if (p && p.ao) p.ao = p.shafts = false;
+    else if (pr > 0.7) this.renderer.setPixelRatio(Math.max(0.7, pr * 0.82));
+    else return;
+    p?.resize();
+    this.sinceTune = 0; this.slow = 1 / 60;
   }
 
   update(dt) {
@@ -989,7 +1018,9 @@ export class Game {
     this.world.trample[0].copy(this.me.feet);
     if (this.enemy.group.visible) this.world.trample[1].copy(this.enemy.pos); else this.world.trample[1].y = -999;
     this.world.update(dt, this.camera);
-    this.renderer.render(this.scene, this.camera);
+    if (!this.post) { this.renderer.render(this.scene, this.camera); return; }
+    if (!this.noMirror) this.world.reflect(this.renderer, this.scene, this.camera, [this.viewGun, this.teamGroup]);
+    this.post.render(this.scene, this.camera);
   }
 
   // ---------------- HUD ----------------
@@ -1026,6 +1057,8 @@ export class Game {
     document.removeEventListener('pointerlockchange', this.onLockChange);
     document.removeEventListener('pointerlockerror', this.onLockChange);
     window.removeEventListener('resize', this.onResize);
+    this.post?.dispose();
+    this.world.dispose();
     this.renderer.dispose();
     this.renderer.domElement.remove();
   }

@@ -7,6 +7,8 @@ import { Game } from './game.js';
 import { Net } from './net.js';
 import { buildSoldier, GUNS, CHAR_COLORS } from './soldier.js';
 import { riggedReady, buildRigged, riggedHasClip, loadCharacter, loadGun, gunsReady } from './rigged.js';
+import { quality, setQuality } from './quality.js';
+import { addRim } from './prop-kit.js';
 import { preloadPropModels } from './props-catalog.js';
 import { preloadTerrainTextures } from './terrain-textures.js';
 
@@ -37,6 +39,7 @@ function segmented(id, opts, get, set) {
 }
 segmented('segScore', [['3', '3'], ['5', '5'], ['10', '10'], ['33', '33']], () => curScore, (v) => store.set('tms_score', curScore = v));
 segmented('segDiff', [['easy', 'Easy'], ['normal', 'Normal'], ['hard', 'Hard']], () => curDiff, (v) => store.set('tms_diff', curDiff = v));
+segmented('segGfx', [['fast', 'Fast'], ['high', 'High']], quality, setQuality);
 const getRounds = () => parseInt(curScore, 10);
 const art = (id) => `url("./assets/maps/${STOCK[id] ? id : 'canyon'}.jpg")`;
 
@@ -136,6 +139,7 @@ async function refreshPreview() {
     const charId = CHAR_COLORS[charIdx].id;
     const displayClip = riggedHasClip(charId, 'menu_idle') ? 'menu_idle' : null;
     pvRig = buildRigged('stand', GUNS[gunIdx].id, charId, { displayClip });
+    addRim(pvRig.group, 0xffc987, 0.9);
     pvHolder.add(pvRig.group);
   } else {
     const { group } = buildSoldier(CHAR_COLORS[charIdx].color, 'stand', GUNS[gunIdx].id);

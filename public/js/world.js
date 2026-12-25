@@ -13,8 +13,8 @@ import { mulberry32, makeNoise } from './rng.js';
 import { CATALOG, buildProp, enableSway } from './props-catalog.js';
 import { BIOMES, makeLandform, sstep, clamp, lerp } from './terrain-gen.js';
 import { generateProps } from './mapgen.js';
-import { getTerrainTex, terrainTexturesReady } from './terrain-textures.js';
-import { LOW, buildLights, buildSky, buildWater, batchProps, buildGrass, buildFarForest, groundMaterial, simplified, trample } from './scenery.js';
+import { getTerrainTex, getTerrainRelief, terrainTexturesReady } from './terrain-textures.js';
+import { LOW, buildLights, buildSky, buildWater, batchProps, buildGrass, buildFarForest, groundMaterial, simplified, skyEnvironment, trample } from './scenery.js';
 import { windTime } from './prop-kit.js';
 
 export { CATALOG };
@@ -188,7 +188,7 @@ export function buildWorld(seed, mapId = 'canyon', level = null) {
     }
     terrainGeo.attributes.position.needsUpdate = terrainGeo.attributes.normal.needsUpdate = true;
   }
-  const terrain = new THREE.Mesh(terrainGeo, terrainTexturesReady() ? groundMaterial(mapId, bio, map, getTerrainTex)
+  const terrain = new THREE.Mesh(terrainGeo, terrainTexturesReady() ? groundMaterial(mapId, bio, map, getTerrainTex, getTerrainRelief)
     : new THREE.MeshLambertMaterial({ color: bio.grass.tip }));
   terrain.receiveShadow = terrain.castShadow = true;
   terrain.frustumCulled = false;
@@ -301,7 +301,7 @@ export function buildWorld(seed, mapId = 'canyon', level = null) {
 
   // --- Sky, light, water, vegetation ---
   const sun = buildLights(group, bio, map);
-  buildSky(group, bio);
+  const dome = buildSky(group, bio);
   buildFarForest(group, bio, map, seed, getHeight, slopeAt);
   let water = null, grass = [];
   function bare(x, z) {
@@ -455,14 +455,49 @@ export function buildWorld(seed, mapId = 'canyon', level = null) {
     if (shadowT <= 0 && !LOW) { shadowT = 1.5; sun.shadow.needsUpdate = true; }
   }
 
+  // ---------------- Planar reflection ----------------
+  // The valley mirrored in the water: a second, cheaper view (far models, no
+  // grass) from below the surface, at reduced size and every other frame.
+  let mirror = null, tick = 0;
+  function reflect(renderer, scene, camera, hide = []) {
+    if (LOW || !water || (tick++ % 2 && mirror?.ready)) return;
+    const y = map.waterY, size = renderer.getDrawingBufferSize(new THREE.Vector2());
+    mirror ??= { cam: new THREE.PerspectiveCamera(), rt: new THREE.WebGLRenderTarget(2, 2, { type: THREE.HalfFloatType }), ready: false };
+    const { cam, rt } = mirror, w = Math.max(2, size.x * 0.4 | 0), h = Math.max(2, size.y * 0.4 | 0);
+    if (rt.width !== w || rt.height !== h) rt.setSize(w, h);
+    camera.updateMatrixWorld();
+    const pos = camera.getWorldPosition(new THREE.Vector3()), dir = camera.getWorldDirection(new THREE.Vector3()), up = new THREE.Vector3(0, 1, 0).applyQuaternion(camera.quaternion);
+    if (pos.y <= y + 0.1) return;
+    cam.position.set(pos.x, 2 * y - pos.y, pos.z); cam.up.set(up.x, -up.y, up.z).negate();
+    cam.lookAt(pos.x + dir.x, 2 * y - pos.y - dir.y, pos.z + dir.z);
+    cam.near = camera.near; cam.far = camera.far; cam.updateMatrixWorld(); cam.projectionMatrix.copy(camera.projectionMatrix);
+    water.material.uniforms.mRefl.value.set(0.5, 0, 0, 0.5, 0, 0.5, 0, 0.5, 0, 0, 0.5, 0.5, 0, 0, 0, 1).multiply(cam.projectionMatrix).multiply(cam.matrixWorldInverse);
+    // Clip everything below the surface (oblique near plane).
+    const pl = new THREE.Plane(new THREE.Vector3(0, 1, 0), -(y + 0.05)).applyMatrix4(cam.matrixWorldInverse), c = new THREE.Vector4(pl.normal.x, pl.normal.y, pl.normal.z, pl.constant), P = cam.projectionMatrix.elements;
+    const q = new THREE.Vector4((Math.sign(c.x) + P[8]) / P[0], (Math.sign(c.y) + P[9]) / P[5], -1, (1 + P[10]) / P[14]);
+    c.multiplyScalar(2 / c.dot(q)); P[2] = c.x; P[6] = c.y; P[10] = c.z + 1; P[14] = c.w;
+    const off = [water, ...grass.map((g) => g.im), ...hide].filter((o) => o && o.visible), swap = lods.filter((l) => l.hi.visible);
+    for (const o of off) o.visible = false;
+    for (const l of swap) { l.hi.visible = false; l.lo.visible = true; }
+    const auto = renderer.shadowMap.autoUpdate; renderer.shadowMap.autoUpdate = false;
+    renderer.setRenderTarget(rt); renderer.render(scene, cam); renderer.setRenderTarget(null);
+    renderer.shadowMap.autoUpdate = auto;
+    for (const o of off) o.visible = true;
+    for (const l of swap) { l.hi.visible = true; l.lo.visible = false; }
+    water.material.uniforms.tRefl.value = rt.texture; water.material.uniforms.hasRefl.value = 1; mirror.ready = true;
+  }
+  function stopReflecting() { if (water) water.material.uniforms.hasRefl.value = 0; if (mirror) mirror.ready = false; }
+
   function dispose() {
+    mirror?.rt.dispose();
     group.traverse((o) => { if (o.isInstancedMesh) o.dispose(); });
     terrainGeo.dispose(); terrain.material.dispose(); sun.shadow.map?.dispose();
   }
 
   return {
     group, getHeight, slopeAt, exposureCount, losClear, trace, randomPointOnSide, spawnPointOnSide, resolveCollisions, supportHeight,
-    map, bio, props, blockers, samples, terrain, sun, update, dispose, trample,
+    map, bio, props, blockers, samples, terrain, sun, update, reflect, stopReflecting, dispose, trample,
+    environment: (renderer) => skyEnvironment(renderer, dome, bio),
     fog: new THREE.Fog(bio.sky.horizon, bio.fog.near, bio.fog.far), sky: bio.sky.horizon,
     // Map editor hooks: it owns its prop meshes and re-registers them here.
     offsets, offGrid, offsetAt, baseHeight, updateTerrainRegion, seat, dress, refreshScenery, refreshSamples,

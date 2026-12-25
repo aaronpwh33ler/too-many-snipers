@@ -2,9 +2,10 @@
 // distant forest, and the batching that makes a dense map cheap to draw.
 import * as THREE from 'three';
 import { mulberry32 } from './rng.js';
-import { decimate, softFoliage, windTime } from './prop-kit.js';
+import { LOW } from './quality.js';
+import { decimate, softFoliage, windTime, ENV } from './prop-kit.js';
 
-export const LOW = typeof matchMedia !== 'undefined' && matchMedia('(pointer: coarse)').matches;
+export { LOW };
 const rgb = (h) => new THREE.Color(h);
 
 export function sunVector(bio) {
@@ -14,8 +15,8 @@ export function sunVector(bio) {
 }
 
 export function buildLights(group, bio, map) {
-  group.add(new THREE.HemisphereLight(bio.hemi.sky, bio.hemi.ground, bio.hemi.power));
-  const sun = new THREE.DirectionalLight(bio.sun.color, bio.sun.power);
+  group.add(new THREE.HemisphereLight(bio.hemi.sky, bio.hemi.ground, bio.hemi.power * (LOW ? 1 : 0.62)));
+  const sun = new THREE.DirectionalLight(bio.sun.color, bio.sun.power * (LOW ? 1 : 1.12));
   const R = Math.hypot(map.halfWidth, map.halfDepth) * 0.98;
   sun.position.copy(sunVector(bio)).multiplyScalar(R * 2.2);
   sun.castShadow = true;
@@ -32,10 +33,10 @@ export function buildLights(group, bio, map) {
 export function buildSky(group, bio) {
   const mat = new THREE.ShaderMaterial({
     side: THREE.BackSide, depthWrite: false, fog: false,
-    uniforms: { top: { value: rgb(bio.sky.top) }, mid: { value: rgb(bio.sky.mid) }, hor: { value: rgb(bio.sky.horizon) }, sunC: { value: rgb(bio.sun.color) }, sun: { value: sunVector(bio) }, cover: { value: bio.sky.cloud }, uTime: windTime },
+    uniforms: { top: { value: rgb(bio.sky.top) }, mid: { value: rgb(bio.sky.mid) }, hor: { value: rgb(bio.sky.horizon) }, sunC: { value: rgb(bio.sun.color) }, sun: { value: sunVector(bio) }, cover: { value: bio.sky.cloud }, disc: { value: 1 }, uTime: windTime },
     vertexShader: 'varying vec3 vD; void main(){ vD = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }',
     fragmentShader: `
-      varying vec3 vD; uniform vec3 top, mid, hor, sunC, sun; uniform float cover, uTime;
+      varying vec3 vD; uniform vec3 top, mid, hor, sunC, sun; uniform float cover, uTime, disc;
       float h(vec2 p){ p = fract(p*vec2(123.34,456.21)); p += dot(p,p+45.32); return fract(p.x*p.y); }
       float n(vec2 p){ vec2 i=floor(p), f=fract(p); f=f*f*(3.0-2.0*f); return mix(mix(h(i),h(i+vec2(1,0)),f.x),mix(h(i+vec2(0,1)),h(i+vec2(1,1)),f.x),f.y); }
       float fbm(vec2 p){ float s=0.0,a=0.5; for(int i=0;i<5;i++){ s+=a*n(p); p=p*2.03+17.0; a*=0.5; } return s; }
@@ -44,7 +45,7 @@ export function buildSky(group, bio) {
         vec3 c = mix(hor, mid, smoothstep(0.0, 0.2, y)); c = mix(c, top, smoothstep(0.14, 0.75, y));
         float s = max(dot(d, sun), 0.0);
         c += sunC * (0.22 * pow(s, 6.0) + 0.35 * pow(s, 60.0));
-        c = mix(c, sunC * 9.0, smoothstep(0.99935, 0.9997, s));
+        c = mix(c, sunC * 14.0, smoothstep(0.9995, 0.9998, s) * disc);
         if (d.y > 0.02) {
           vec2 p = d.xz / (d.y + 0.16) * 1.35 + uTime * 0.004;
           float f = fbm(p), g = fbm(p + sun.xz * 0.09);
@@ -60,6 +61,19 @@ export function buildSky(group, bio) {
   const dome = new THREE.Mesh(new THREE.SphereGeometry(1450, 32, 20), mat);
   dome.renderOrder = -10; dome.frustumCulled = false;
   group.add(dome);
+  return dome;
+}
+
+// Prefiltered sky + ground, so glossy surfaces mirror this map's actual sky.
+export function skyEnvironment(renderer, dome, bio) {
+  const s = new THREE.Scene(), d = new THREE.Mesh(dome.geometry, dome.material);
+  const floor = new THREE.Mesh(new THREE.CircleGeometry(1400, 24).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: new THREE.Color(bio.hemi.ground).multiplyScalar(0.7) }));
+  floor.position.y = -30; s.add(d, floor);
+  dome.material.uniforms.disc.value = 0; // the sun light already makes that highlight
+  const gen = new THREE.PMREMGenerator(renderer), rt = gen.fromScene(s, 0.02, 1, 2000);
+  dome.material.uniforms.disc.value = 1;
+  gen.dispose(); floor.geometry.dispose(); floor.material.dispose();
+  return rt.texture;
 }
 
 // Water knows its own depth per vertex: clear over the shallows, dark in the
@@ -76,13 +90,13 @@ export function buildWater(group, bio, map, getHeight, riverX) {
   g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); g.setAttribute('depth', new THREE.Float32BufferAttribute(D, 1)); g.setIndex(I);
   const mat = new THREE.ShaderMaterial({
     transparent: true, fog: true,
-    uniforms: THREE.UniformsUtils.merge([THREE.UniformsLib.fog, { deep: { value: rgb(bio.water.deep) }, shal: { value: rgb(bio.water.shallow) }, foamA: { value: bio.water.foam }, sky: { value: rgb(bio.sky.mid) }, hor: { value: rgb(bio.sky.horizon) }, sun: { value: sunVector(bio) }, sunC: { value: rgb(bio.sun.color) } }]),
+    uniforms: THREE.UniformsUtils.merge([THREE.UniformsLib.fog, { deep: { value: rgb(bio.water.deep) }, shal: { value: rgb(bio.water.shallow) }, foamA: { value: bio.water.foam }, sky: { value: rgb(bio.sky.mid) }, hor: { value: rgb(bio.sky.horizon) }, sun: { value: sunVector(bio) }, sunC: { value: rgb(bio.sun.color) }, tRefl: { value: null }, mRefl: { value: new THREE.Matrix4() }, hasRefl: { value: 0 } }]),
     vertexShader: `attribute float depth; varying float vDepth; varying vec3 vW;
       #include <fog_pars_vertex>
       void main(){ vDepth = depth; vec4 w = modelMatrix * vec4(position,1.0); vW = w.xyz; vec4 mvPosition = viewMatrix * w; gl_Position = projectionMatrix * mvPosition;
       #include <fog_vertex>
       }`,
-    fragmentShader: `uniform float uTime, foamA; uniform vec3 deep, shal, sky, hor, sun, sunC; varying float vDepth; varying vec3 vW;
+    fragmentShader: `uniform sampler2D tRefl; uniform mat4 mRefl; uniform float hasRefl; uniform float uTime, foamA; uniform vec3 deep, shal, sky, hor, sun, sunC; varying float vDepth; varying vec3 vW;
       #include <common>
       #include <fog_pars_fragment>
       float h(vec2 p){ p = fract(p*vec2(123.34,456.21)); p += dot(p,p+45.32); return fract(p.x*p.y); }
@@ -98,12 +112,14 @@ export function buildWater(group, bio, map, getHeight, riverX) {
         float dep = clamp(vDepth / 4.5, 0.0, 1.0);
         vec3 body = mix(shal, deep, pow(dep, 0.7)) * (0.72 + 0.4 * max(sun.y, 0.0));
         vec3 refl = mix(hor, sky, smoothstep(0.0, 0.5, R.y)) * 0.85;
-        vec3 col = mix(body, refl, clamp(fr * 1.15, 0.0, 0.85));
+        if (hasRefl > .5) { // mirrored scene, broken up by the ripples
+          vec4 rp = mRefl * vec4(vW, 1.0); refl = mix(refl, texture2D(tRefl, clamp(rp.xy / rp.w + N.xz * vec2(.16, .3), .002, .998)).rgb, .92); }
+        vec3 col = mix(body, refl, clamp(fr * 1.35 + .05, 0.0, 0.9));
         col += sunC * pow(max(dot(R, sun), 0.0), 240.0) * 2.2;
         float edge = 1.0 - smoothstep(0.0, 1.15, vDepth + (n(p*1.4 + uTime*.35) - .5) * 1.1);
-        float streak = smoothstep(.70, .86, n(p*vec2(.8,.16)+vec2(0.,uTime*.45))) * .22;
+        float streak = smoothstep(.62, .95, n(p*vec2(1.6,.5)+vec2(0.,uTime*.45))) * smoothstep(.4, .7, n(p*4. + uTime*.3)) * .2;
         col = mix(col, vec3(.93,.97,.96), clamp(edge * .85 + streak, 0., 1.) * foamA);
-        gl_FragColor = vec4(col, mix(0.55, 0.97, smoothstep(0.0, 0.45, dep)) * smoothstep(-0.25, 0.05, vDepth));
+        gl_FragColor = vec4(col, mix(0.3, 0.97, smoothstep(0.02, 0.8, dep) * (1. - fr) + fr) * smoothstep(-0.25, 0.05, vDepth));
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
         #include <fog_fragment>
@@ -272,19 +288,26 @@ const GROUND = {
   foundry: { tex: ['grass', 'gravel', 'cliff', 'asphalt', 'concrete'], tint: [[0.95, 0.8, 0.62], [0.92, 0.88, 0.8], [1.25, 1.17, 1.06], [2.3, 2.3, 2.35], [0.74, 0.72, 0.68]], patch: 0.7 },
   rooftops: { tex: ['grass', 'dirt', 'cliff', 'asphalt', 'concrete'], tint: [[1.0, 0.9, 0.62], [0.62, 0.74, 0.8], [1.35, 1.27, 1.14], [2.4, 2.4, 2.5], [0.86, 0.83, 0.77]], patch: 0.44 },
 };
-export function groundMaterial(mapId, bio, map, getTex) {
-  const G = GROUND[mapId], mat = new THREE.MeshLambertMaterial({ color: 0xffffff });
+export function groundMaterial(mapId, bio, map, getTex, getRelief) {
+  const G = GROUND[mapId], HI = !LOW;
+  const mat = HI ? new THREE.MeshStandardMaterial({ color: 0xffffff, envMapIntensity: ENV }) : new THREE.MeshLambertMaterial({ color: 0xffffff });
   mat.onBeforeCompile = (sh) => {
-    G.tex.forEach((t, i) => { sh.uniforms['t' + i] = { value: getTex(t) }; });
-    Object.assign(sh.uniforms, { tint: { value: G.tint.map((c) => new THREE.Vector3(...c)) }, uP: { value: G.patch }, uWater: { value: map.waterY }, uSnow: { value: bio.snowY * map.scale } });
+    G.tex.forEach((t, i) => { sh.uniforms['t' + i] = { value: getTex(t) }; if (HI) sh.uniforms['r' + i] = { value: getRelief(t) }; });
+    Object.assign(sh.uniforms, { tint: { value: G.tint.map((c) => new THREE.Vector3(...c)) }, uP: { value: G.patch }, uWater: { value: map.waterY }, uSnow: { value: bio.snowY * map.scale }, uPud: { value: bio.puddles }, uTime: windTime });
     sh.vertexShader = 'attribute vec3 mask; varying vec3 vMask; varying vec3 vWp; varying vec3 vWn;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n vMask = mask; vWp = position; vWn = normal;');
-    sh.fragmentShader = `uniform sampler2D t0,t1,t2,t3,t4; uniform vec3 tint[5]; uniform float uP,uWater,uSnow; varying vec3 vMask, vWp, vWn;
+    sh.fragmentShader = `${HI ? 'uniform sampler2D r0,r1,r2,r3,r4;' : ''} uniform float uPud, uTime; float gRough = .92; vec3 gBend = vec3(0.);
+      uniform sampler2D t0,t1,t2,t3,t4; uniform vec3 tint[5]; uniform float uP,uWater,uSnow; varying vec3 vMask, vWp, vWn;
       float gh(vec2 p){ p = fract(p*vec2(123.34,456.21)); p += dot(p,p+45.32); return fract(p.x*p.y); }
       float gn(vec2 p){ vec2 i=floor(p), f=fract(p); f=f*f*(3.0-2.0*f); return mix(mix(gh(i),gh(i+vec2(1,0)),f.x),mix(gh(i+vec2(0,1)),gh(i+vec2(1,1)),f.x),f.y); }
       vec3 tile(sampler2D t, vec2 p, float s, float far){ // rotate + rescale a second sample to hide the repeat
         ${LOW ? 'return texture2D(t, p / mix(s, s * 2.6, step(.5, far))).rgb;' : ''}
         vec2 q = mat2(.8,-.6,.6,.8) * p;
         return mix(texture2D(t, p/s).rgb, texture2D(t, q/(s*3.7)).rgb, mix(.38, .78, far)); }
+      // Sunlight focused by the ripples: two drifting cell patterns, kept where both agree.
+      float caustic(vec2 p){ float a = 0.; for (int i = 0; i < 2; i++) { vec2 q = p * (1. + float(i) * .37) + uTime * vec2(.35, -.27) * (1. - 2. * float(i));
+        vec2 w = q + .55 * vec2(gn(q * .9 + uTime * .3), gn(q * .9 + 9. - uTime * .25)); vec2 c = floor(w), f = fract(w); float m1 = 9., m2 = 9.;
+        for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) { vec2 o = vec2(x, y); vec2 r = o + vec2(gh(c + o), gh(c + o + 31.)) - f; float d = dot(r, r); if (d < m1) { m2 = m1; m1 = d; } else if (d < m2) m2 = d; }
+        a += pow(1. - smoothstep(0., .5, sqrt(m2) - sqrt(m1)), 3.); } return a * .5; }
       float lum(vec3 c){ return dot(c, vec3(.3,.59,.11)); }
       ` + sh.fragmentShader.replace('#include <color_fragment>', `
       vec3 wn = normalize(vWn); float dist = distance(cameraPosition, vWp), far = smoothstep(25., 160., dist);
@@ -310,14 +333,28 @@ export function groundMaterial(mapId, bio, map, getTex) {
       col = mix(col, C, cl);
       float snow = smoothstep(uSnow-10., uSnow+22., vWp.y + (n1-.5)*18. + (n2-.5)*10.) * (1. - smoothstep(.26,.5,steep + (n3-.5)*.12));
       col = mix(col, vec3(.86,.9,.95), snow);
-      col *= 1. - .45 * (1. - smoothstep(uWater-.2, uWater+.9, vWp.y));      // damp margin
+      float damp = 1. - smoothstep(uWater-.1, uWater+.9 + n2*.5, vWp.y);
+      col *= 1. - .42 * damp;
+      gRough = mix(.95, .8, cl); gRough = mix(gRough, .78, max(slab, rd * step(.1, uPud)) * (1.-cl)); gRough = mix(gRough, .6, snow); gRough = mix(gRough, .22, damp);
+      // Standing water collects in low spots of paved ground.
+      float pud = uPud * smoothstep(.60, .70, n1*.55 + gn(vWp.xz*.11+40.)*.45 + (n3-.5)*.05) * max(slab, rd) * (1. - smoothstep(.01, .04, steep));
+      col *= 1. - .55 * smoothstep(.0, .3, pud); gRough = mix(gRough, .04, smoothstep(.12, .3, pud));
+      float sub = uWater - vWp.y;
+      if (sub > 0.) col *= 1. + 3.4 * caustic(vWp.xz * .8) * smoothstep(0., .25, sub) * exp(-sub * .22) * (1. - smoothstep(60., 200., dist));
+      ${HI ? `{ float nearN = (1. - smoothstep(45., 150., dist)) * (1. - smoothstep(.1, .3, pud)) * (1. - .8 * damp); // relief from the painted tiles
+        if (nearN > .01) {
+          vec2 a = mix(texture2D(r0, vWp.xz/5.5).xy, texture2D(r1, vWp.xz/6.).xy, max(patchy, shore)); a = mix(a, texture2D(r4, vWp.xz/7.).xy, slab); a = mix(a, texture2D(r3, vWp.xz/5.).xy, rd);
+          a = (a * 2. - 1.) * (1. - cl) * (1. - snow);
+          vec2 cz = texture2D(r2, vWp.zy/12.).xy * 2. - 1., cx = texture2D(r2, vWp.xy/12.).xy * 2. - 1., cy = texture2D(r2, vWp.xz/12.).xy * 2. - 1.;
+          gBend = vec3(a.x, 0., a.y) + cl * 1.5 * (vec3(0., cz.y, cz.x) * bw.x + vec3(cx.x, cx.y, 0.) * bw.z + vec3(cy.x, 0., cy.y) * bw.y);
+          gBend *= nearN * .85; } }` : ''}
       float bump = lum(col);
-      diffuseColor.rgb = col * 1.12;`).replace('#include <normal_fragment_maps>', `
+      diffuseColor.rgb = col * 1.12;`).replace('#include <normal_fragment_maps>', HI ? 'normal = normalize((viewMatrix * vec4(normalize(vWn + gBend), 0.)).xyz);' : `
       { vec3 dpx = dFdx(-vViewPosition), dpy = dFdy(-vViewPosition); float bx = dFdx(bump), by = dFdy(bump);
         vec3 r1 = cross(dpy, normal), r2 = cross(normal, dpx); float det = dot(dpx, r1);
         vec3 gr = sign(det) * (bx * r1 + by * r2);
-        normal = normalize(abs(det) * normal - gr * .4 * (1. - smoothstep(6., 45., dist)) * (1.-snow)); }`);
+        normal = normalize(abs(det) * normal - gr * .4 * (1. - smoothstep(6., 45., dist)) * (1.-snow)); }`).replace('#include <roughnessmap_fragment>', 'float roughnessFactor = gRough;');
   };
-  mat.customProgramCacheKey = () => 'tms-ground2';
+  mat.customProgramCacheKey = () => 'tms-ground3' + LOW;
   return mat;
 }

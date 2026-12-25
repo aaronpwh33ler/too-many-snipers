@@ -19,6 +19,7 @@ export const sstep = (v, lo, hi) => {
 
 export const BIOMES = {
   canyon: {
+    mist: 0.0013, puddles: 0.0,
     stone: [1, 0.98, 0.94],
     waterY: -13, water: { deep: 0x174a5c, shallow: 0x4fa3a0, foam: 0.9 },
     sun: { az: 0.62, el: 0.62, color: 0xffe2b8, power: 3.3 },
@@ -29,6 +30,7 @@ export const BIOMES = {
     grass: { density: 1, base: 0x35521f, tip: 0x8fa84a, height: 0.34 },
   },
   quarry: {
+    mist: 0.0011, puddles: 0.0,
     stone: [1.75, 1.45, 1.08],
     waterY: -10, water: { deep: 0x0f6a70, shallow: 0x58cfc0, foam: 0.35 },
     sun: { az: 0.5, el: 0.55, color: 0xffd8a0, power: 3.5 },
@@ -39,6 +41,7 @@ export const BIOMES = {
     grass: { density: 0.34, base: 0x6b5f30, tip: 0xc2ab62, height: 0.32 },
   },
   foundry: {
+    mist: 0.0019, puddles: 0.55,
     stone: [1.1, 1.02, 0.92],
     waterY: -10.5, water: { deep: 0x23352f, shallow: 0x58705a, foam: 0.2 },
     sun: { az: 0.75, el: 0.42, color: 0xffc58e, power: 3.2 },
@@ -49,6 +52,7 @@ export const BIOMES = {
     grass: { density: 0.4, base: 0x47502a, tip: 0x9a9550, height: 0.36 },
   },
   rooftops: {
+    mist: 0.0010, puddles: 0.3,
     stone: [1.15, 1.08, 0.98],
     waterY: -9, water: { deep: 0x2c4a55, shallow: 0x7f9d9c, foam: 0.3 },
     sun: { az: 0.55, el: 0.58, color: 0xffe0b4, power: 3.2 },
@@ -103,7 +107,7 @@ export function makeLandform(rand, fbm, mapId, gen, cfg1) {
   const profile = {
     canyon(a, x, z, side) {
       const w = 9.5 + n(x * 0.2, z, 45, 2) * 2.5;
-      let h = lerp(-19, -10.6, sstep(a, w - 4, w + 3));
+      let h = lerp(-17.5, -10.6, sstep(a, w - 8, w + 3));
       h += 3.2 * sstep(a, w + 2, 30);
       const s = clamp((a - 25) / 88, 0, 1.6);
       const body = sstep(s, 0.02, 0.22) * (1 - sstep(s, 1.0, 1.3));
@@ -122,7 +126,7 @@ export function makeLandform(rand, fbm, mapId, gen, cfg1) {
     },
     quarry(a, x, z) {
       const shore = 17 + n(x * 0.2, z, 60, 2) * 7;
-      let h = lerp(-18, -8.6, sstep(a, shore - 7, shore + 3));
+      let h = lerp(-16, -8.6, sstep(a, shore - 15, shore + 3));
       const wander = n(x, z, 52, 3) * 9 + n(x, z, 17, 2) * 2;
       const s = clamp((a - 27 + wander * sstep(a, 26, 45)) / 86, 0, 1.4);
       const raw = 52 * Math.pow(s, 1.08);

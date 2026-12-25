@@ -47,6 +47,7 @@ button { cursor: pointer; background: none; border: 0; }
 #selCustom.on { border: 2px solid var(--brass); }
 .split { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
 .split > :only-child, .split > .solo { grid-column: 1 / -1; }
+.inline { display: flex; align-items: center; gap: 14px; } .inline h2 { margin: 0; } .inline .seg { flex: 0 1 190px; } .inline .seg button { height: 32px; }
 .seg { display: flex; border-radius: 4px; box-shadow: inset 0 0 0 1px var(--line); overflow: hidden; }
 .seg button { flex: 1; height: 38px; font-size: 17px; color: var(--dust); }
 .seg button:hover { background: rgba(239, 233, 218, .08); }
@@ -156,6 +157,7 @@ body.touch #coverNote { display: none; } body.touch #coverWord, body.touch #rifl
   #titleArt { position: absolute; top: var(--t); right: var(--r); width: 116px; margin: 0; }
   #menuLeft { gap: 7px; padding: 8px 0 8px var(--l); overflow-y: auto; justify-content: safe center; }
   .tab { font-size: 18px; padding: 2px 0 4px; } .mapcard { aspect-ratio: 2 / 1; } .field h2 { margin-bottom: 2px; font-size: 13px; } .go, #joinCode, .alt { height: 40px; } .seg button { height: 30px; } #selCustom { height: 32px; margin-top: 6px; } #netStatus:empty { display: none; }
+  .inline .seg button { height: 26px; }
   .pickers { padding: 0 var(--r) 10px 10px; gap: 6px; } .picker { width: 50%; grid-template-columns: 30px 1fr 30px; padding: 4px 0; } .picker p, .picker h2 { display: none; } .picker b { font-size: 16px; }
   #compass { width: 260px; height: 28px; top: calc(var(--t) + 58px); } #subBanner { font-size: 15px; } #bannerBox { top: 34%; padding-block: 8px; }
 }

@@ -144,6 +144,8 @@ function rebuildTerrain() {
   scene.fog = world.fog;
   scene.fog.near += 330; scene.fog.far += 900; // the editor camera sits far back
   renderer.toneMappingExposure = world.bio.exposure;
+  scene.environment?.dispose();
+  scene.environment = LOW ? null : world.environment(renderer);
 
   for (const mesh of propsGroup.children) {
     const p = mesh.userData.prop;

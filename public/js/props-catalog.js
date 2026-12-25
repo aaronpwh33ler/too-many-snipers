@@ -6,7 +6,7 @@
 
 import * as THREE from 'three';
 import { mulberry32 } from './rng.js';
-import { surf, box, part, boxGeo, gableGeo, shrubGeo, softFoliage, addSway } from './prop-kit.js';
+import { surf, box, part, boxGeo, gableGeo, shrubGeo, softFoliage, addSway, addTranslucency, ENV } from './prop-kit.js';
 import { GLTFLoader } from '../lib/GLTFLoader.js';
 
 // ---------------- Real prop models (Meshy GLBs in /assets/props) ----------------
@@ -30,6 +30,8 @@ export function preloadPropModels() {
             o.material.transparent = false;
             o.material.opacity = 1;
             o.material.depthWrite = true;
+            o.material.envMapIntensity = ENV;
+            if (key === 'barrel') o.material.roughness = 0.45; // the only metal model
           }
         });
         const box = new THREE.Box3().setFromObject(scene);
@@ -172,7 +174,7 @@ export function makeRuin(rand) {
 
 const CONTAINER = [0xb5432f, 0x2f648f, 0x55794a, 0xbd8b35, 0x8a6552];
 export function makeContainer(rand) {
-  const g = new THREE.Group(), dark = surf(0x33363a), steel = surf(0x8d9296);
+  const g = new THREE.Group(), dark = surf(0x33363a), steel = surf(0x8d9296, 'metal');
   const one = (y, ox, oz, col) => {
     const m = surf(col, 'corrugated'), edge = surf(new THREE.Color(col).multiplyScalar(0.62).getHex());
     box(g, 5.9, 2.4, 2.3, m, ox, y + 1.3, oz, 2.4);
@@ -290,7 +292,7 @@ export function makeBuilding(rand) {
 
 export function makeHouse(rand) {
   const g = new THREE.Group(), w = 7 + rand() * 3, d = 5.6 + rand() * 1.4, h = rand() < 0.4 ? 3.1 : 5.6;
-  const m = surf(PAINT[(rand() * PAINT.length) | 0], 'plain'), trim = surf(0xefe9dc), glass = surf(0x3a4d57), door = surf([0x6b3f2a, 0x2f5a5c, 0x7a2e26][(rand() * 3) | 0], 'planks');
+  const m = surf(PAINT[(rand() * PAINT.length) | 0], 'plain'), trim = surf(0xefe9dc), glass = surf(0x3a4d57, 'glass'), door = surf([0x6b3f2a, 0x2f5a5c, 0x7a2e26][(rand() * 3) | 0], 'planks');
   const rh = d * 0.36, roof = surf([0x9c4c36, 0x5f5a58, 0x7d5a42][(rand() * 3) | 0], 'shingle');
   box(g, w, h, d, m, 0, h / 2, 0, 5);
   box(g, w + 0.16, 0.6, d + 0.16, surf(0xa59c8c, 'stone'), 0, 0.3, 0, 2.6);
@@ -318,11 +320,11 @@ const cabin = (w, h, l, slopeF, slopeB) => {
 };
 const CABIN = cabin(1.66, 0.62, 2.35, 0.62, 0.38), GLASS = cabin(1.69, 0.44, 2.28, 0.46, 0.28);
 export function makeCar(rand) {
-  const g = new THREE.Group(), m = surf(CARS[(rand() * CARS.length) | 0]), dark = surf(0x1f2326), glass = surf(0x2d3d46), chrome = surf(0xb9bdbd);
+  const g = new THREE.Group(), m = surf(CARS[(rand() * CARS.length) | 0], 'paint'), dark = surf(0x1f2326, 'rubber'), glass = surf(0x2d3d46, 'glass'), chrome = surf(0xb9bdbd, 'metal');
   box(g, 1.86, 0.52, 4.2, m, 0, 0.66, 0); box(g, 1.8, 0.16, 4.1, dark, 0, 0.38, 0);
   part(g, CABIN, m, 0, 1.21, 0.22); part(g, GLASS, glass, 0, 1.2, 0.22);
   for (const x of [-0.84, 0.84]) for (const z of [-1.32, 1.32]) { part(g, WHEEL, dark, x, 0.36, z); part(g, HUB, chrome, x, 0.36, z); }
-  for (const z of [-2.13, 2.13]) { box(g, 1.8, 0.2, 0.14, chrome, 0, 0.5, z); for (const x of [-0.66, 0.66]) box(g, 0.34, 0.16, 0.08, surf(z < 0 ? 0xf3ecd2 : 0xa02a20), x, 0.76, z * 0.992); }
+  for (const z of [-2.13, 2.13]) { box(g, 1.8, 0.2, 0.14, chrome, 0, 0.5, z); for (const x of [-0.66, 0.66]) box(g, 0.34, 0.16, 0.08, surf(z < 0 ? 0xf3ecd2 : 0xa02a20, 'glass'), x, 0.76, z * 0.992); }
   return g;
 }
 
@@ -490,9 +492,9 @@ export function makeSandbags() {
   return g;
 }
 const TIRE = new THREE.TorusGeometry(0.4, 0.17, 7, 14).rotateX(Math.PI / 2);
-export function makeTires(rand) { const g = new THREE.Group(), m = surf(0x2b2d2e); for (const [x, z, n] of [[0, 0, 4], [1.05, 0.2, 2 + ((rand() * 2) | 0)], [0.4, 0.95, 2]]) for (let y = 0; y < n; y++) part(g, TIRE, m, x - 0.4 + (rand() - 0.5) * 0.12, 0.17 + y * 0.31, z - 0.3 + (rand() - 0.5) * 0.12); return g; }
+export function makeTires(rand) { const g = new THREE.Group(), m = surf(0x2b2d2e, 'rubber'); for (const [x, z, n] of [[0, 0, 4], [1.05, 0.2, 2 + ((rand() * 2) | 0)], [0.4, 0.95, 2]]) for (let y = 0; y < n; y++) part(g, TIRE, m, x - 0.4 + (rand() - 0.5) * 0.12, 0.17 + y * 0.31, z - 0.3 + (rand() - 0.5) * 0.12); return g; }
 const POST = new THREE.CylinderGeometry(0.07, 0.11, 5.4, 8), POLE = new THREE.CylinderGeometry(0.13, 0.19, 9, 8);
-export function makeLamp() { const g = new THREE.Group(), d = surf(0x3a4244); part(g, POST, d, 0, 2.7, 0); box(g, 0.08, 0.08, 1.3, d, 0, 5.35, 0.6); box(g, 0.3, 0.14, 0.62, d, 0, 5.33, 1.2); box(g, 0.24, 0.05, 0.5, surf(0xfff0c4), 0, 5.24, 1.2); return g; }
+export function makeLamp() { const g = new THREE.Group(), d = surf(0x3a4244, 'metal'); part(g, POST, d, 0, 2.7, 0); box(g, 0.08, 0.08, 1.3, d, 0, 5.35, 0.6); box(g, 0.3, 0.14, 0.62, d, 0, 5.33, 1.2); box(g, 0.24, 0.05, 0.5, surf(0xffdca0, null, 7), 0, 5.24, 1.2); return g; }
 export function makePole() { const g = new THREE.Group(), w = surf(0x7d6248, 'planks'); part(g, POLE, w, 0, 4.5, 0); for (const y of [8.4, 7.7]) { box(g, 2.2, 0.12, 0.14, w, 0, y, 0, 1); for (const x of [-0.95, -0.4, 0.4, 0.95]) box(g, 0.1, 0.18, 0.1, surf(0xcfd6d2), x, y + 0.14, 0); } return g; }
 export function makeStoneBlock(rand) {
   const g = new THREE.Group(), w = 2.2 + rand() * 1.2, h = 1.5 + rand() * 0.9, d = 1.7 + rand() * 0.8, m = surf([0xdcc49a, 0xcdb48a, 0xe2d2b0][(rand() * 3) | 0], 'plain');
@@ -500,7 +502,7 @@ export function makeStoneBlock(rand) {
   return g;
 }
 export function makeDigger(rand) {
-  const g = new THREE.Group(), y = surf(0xd99a2b), d = surf(0x2c2f31), gl = surf(0x34454e);
+  const g = new THREE.Group(), y = surf(0xd99a2b, 'paint'), d = surf(0x2c2f31, 'metal'), gl = surf(0x34454e, 'glass');
   for (const x of [-1.25, 1.25]) { box(g, 0.62, 0.85, 3.9, d, x, 0.45, 0); for (const z of [-1.4, -0.5, 0.5, 1.4]) part(g, HUB, surf(0x6a6f70), x, 0.42, z).scale.set(2.6, 1.6, 1.6); }
   box(g, 2.7, 1.1, 3.2, y, 0, 1.6, 0.4); box(g, 2.5, 0.8, 1.1, d, 0, 1.7, 1.9); box(g, 1.1, 1.5, 1.5, y, -0.75, 2.7, -0.45); box(g, 1.14, 0.9, 1.3, gl, -0.75, 2.85, -0.5);
   const lift = 0.5 + rand() * 0.25;
@@ -536,7 +538,7 @@ export const CATALOG = {
   tank: { make: makeTank, block: (r) => r, foot: 3.3, label: 'Tank' },
   smokestack: { make: makeSmokestack, box: true, foot: 2.6, label: 'Smokestack' },
   platform: { make: makePlatform, box: true, deck: true, foot: 3, label: 'Lookout deck' },
-  stoneBlock: { make: makeStoneBlock, box: true, foot: 2, sink: 0.1, label: 'Cut stone' },
+  stoneBlock: { make: makeStoneBlock, box: true, foot: 2.5, sink: 0.1, label: 'Cut stone' },
   orePile: { make: makeOrePile, block: (r) => r, mesh: true, foot: 3, sink: 0.2, label: 'Spoil heap' },
   digger: { make: makeDigger, box: true, foot: 4.4, label: 'Excavator' },
   timberStack: { make: makeTimberStack, box: true, align: true, foot: 2.6, label: 'Timber' },
@@ -568,7 +570,7 @@ export function enableSway() {
   for (const key of ['pine', 'cityTree']) propModels[key]?.traverse((o) => {
     if (!o.isMesh || o.material.userData.sway) return;
     o.material.userData.sway = true;
-    o.material.onBeforeCompile = (sh) => addSway(sh, 0.006);
+    o.material.onBeforeCompile = (sh) => { addSway(sh, 0.006); addTranslucency(sh, 0.8); };
     o.material.customProgramCacheKey = () => 'tree-sway';
   });
 }

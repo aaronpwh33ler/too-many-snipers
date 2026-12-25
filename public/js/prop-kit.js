@@ -2,16 +2,55 @@
 // canvas textures (tinted per material) and boxes with real-world UVs.
 import * as THREE from 'three';
 import { mulberry32 } from './rng.js';
+import { LOW } from './quality.js';
 
-function canvasTex(w, h, draw) {
-  const c = document.createElement('canvas');
-  c.width = w; c.height = h;
-  draw(c.getContext('2d'), w, h, mulberry32(w * 31 + h + draw.toString().length));
-  const t = new THREE.CanvasTexture(c);
-  t.wrapS = t.wrapT = THREE.RepeatWrapping;
-  t.colorSpace = THREE.SRGBColorSpace;
-  t.anisotropy = 4;
+const tileable = (t, srgb) => {
+  t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 4;
+  if (srgb) t.colorSpace = THREE.SRGBColorSpace;
   return t;
+};
+
+/**
+ * Derive relief and gloss from a painted surface: RG tangent-space normal,
+ * B height, A roughness. Painted highlights sit on raised edges and shadows in
+ * the gaps, so brightness is a good stand-in for height.
+ */
+export function reliefOf(img, w, h, depth = 2, rough = (l) => 0.7 + (1 - l) * 0.3) {
+  const c = document.createElement('canvas'); c.width = w; c.height = h;
+  const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(img, 0, 0, w, h);
+  const px = g.getImageData(0, 0, w, h).data, L = new Float32Array(w * h), out = new Uint8Array(w * h * 4);
+  for (let i = 0; i < L.length; i++) L[i] = (px[i * 4] * 0.3 + px[i * 4 + 1] * 0.59 + px[i * 4 + 2] * 0.11) / 255;
+  const at = (x, y) => L[((y + h) % h) * w + ((x + w) % w)];
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const dx = (at(x - 1, y) - at(x + 1, y)) * 2 + at(x - 2, y) - at(x + 2, y), dy = (at(x, y + 1) - at(x, y - 1)) * 2 + at(x, y + 2) - at(x, y - 2);
+    const nx = dx * depth, ny = dy * depth, k = 127 / Math.hypot(nx, ny, 1), o = ((h - 1 - y) * w + x) * 4; // data textures start at the bottom row
+    out[o] = 128 + nx * k; out[o + 1] = 128 + ny * k; out[o + 2] = L[y * w + x] * 255; out[o + 3] = Math.max(0, Math.min(255, rough(L[y * w + x], x, y) * 255));
+  }
+  return out;
+}
+export function dataTex(data, w, h) {
+  const t = tileable(new THREE.DataTexture(data, w, h));
+  t.generateMipmaps = true; t.minFilter = THREE.LinearMipmapLinearFilter; t.magFilter = THREE.LinearFilter; t.needsUpdate = true;
+  return t;
+}
+
+// One painted surface and the maps derived from it. `draw` may paint light
+// sources onto `glow` and list glossy rectangles (windows) in `gloss`.
+function canvasTex(w, h, draw, { depth = 2, rough } = {}) {
+  const make = () => { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; };
+  const c = make(), e = make(), ge = e.getContext('2d'), gloss = [];
+  ge.fillStyle = '#000'; ge.fillRect(0, 0, w, h); ge.used = false;
+  draw(c.getContext('2d'), w, h, mulberry32(w * 31 + h + draw.toString().length), ge, gloss);
+  const set = { map: tileable(new THREE.CanvasTexture(c), true) };
+  if (LOW) return set;
+  const shiny = new Uint8Array(w * h);
+  for (const [x, y, rw, rh] of gloss) for (let j = y | 0; j < y + rh; j++) shiny.fill(1, j * w + (x | 0), j * w + (x + rw | 0));
+  const base = rough || ((l) => 0.62 + (1 - l) * 0.36), d = reliefOf(c, w, h, depth, (l, x, y) => (shiny[y * w + x] ? 0.07 : base(l)));
+  const n = new Uint8Array(d.length), r = new Uint8Array(d.length);
+  for (let i = 0; i < d.length; i += 4) { const nx = d[i] / 127.5 - 1, ny = d[i + 1] / 127.5 - 1; n[i] = d[i]; n[i + 1] = d[i + 1]; n[i + 2] = 128 + 127 * Math.sqrt(Math.max(0, 1 - nx * nx - ny * ny)); n[i + 3] = 255; r[i + 1] = d[i + 3]; r[i + 3] = 255; }
+  set.normalMap = dataTex(n, w, h); set.roughnessMap = dataTex(r, w, h);
+  if (ge.used) set.emissiveMap = tileable(new THREE.CanvasTexture(e), true);
+  return set;
 }
 const once = (fn) => { let v; return () => (v ??= fn()); };
 
@@ -25,7 +64,7 @@ function blotch(g, w, h, r, count, tone, alpha) {
 }
 
 // One tile = 4 bays x 4 floors, 3.2 m each.
-const facade = once(() => canvasTex(1024, 1024, (g, w, h, r) => {
+const facade = once(() => canvasTex(1024, 1024, (g, w, h, r, glow, gloss) => {
   g.fillStyle = '#e6e2da'; g.fillRect(0, 0, w, h);
   blotch(g, w, h, r, 90, '90,80,66', 0.22); blotch(g, w, h, r, 50, '255,255,255', 0.25);
   const b = w / 4;
@@ -38,7 +77,8 @@ const facade = once(() => canvasTex(1024, 1024, (g, w, h, r) => {
     const gl = g.createLinearGradient(wx, wy, wx + ww, wy + wh);
     const lit = r() < 0.12;
     gl.addColorStop(0, lit ? '#f1c878' : '#6f8b99'); gl.addColorStop(0.5, lit ? '#d89a4a' : '#33454f'); gl.addColorStop(1, '#1d282e');
-    g.fillStyle = gl; g.fillRect(wx, wy, ww, wh);
+    g.fillStyle = gl; g.fillRect(wx, wy, ww, wh); gloss.push([wx, wy, ww, wh]);
+    if (lit) { glow.used = true; glow.fillStyle = '#ffb45e'; glow.fillRect(wx, wy, ww, wh); }
     if (r() < 0.55) { g.fillStyle = `rgba(226,216,196,${0.45 + r() * 0.4})`; g.fillRect(wx, wy, ww, wh * (0.15 + r() * 0.5)); }
     g.fillStyle = '#f4f1ea'; g.fillRect(wx + ww / 2 - 3, wy, 6, wh); g.fillRect(wx, wy + wh * 0.42, ww, 5);
     g.fillStyle = 'rgba(70,58,44,.16)'; g.fillRect(wx + r() * ww, wy + wh + 20, 5 + r() * 9, b * 0.2);
@@ -53,7 +93,7 @@ const corrugated = once(() => canvasTex(512, 512, (g, w, h, r) => {
   blotch(g, w, h, r, 14, '96,48,20', 0.2);
   for (let i = 0; i < 46; i++) { g.fillStyle = `rgba(86,44,20,${r() * 0.28})`; g.fillRect(r() * w, r() * h * 0.6, 2 + r() * 5, 40 + r() * 240); }
   g.fillStyle = 'rgba(20,16,12,.35)'; g.fillRect(0, h - 26, w, 26); g.fillStyle = 'rgba(255,255,255,.2)'; g.fillRect(0, 0, w, 6);
-}));
+}, { depth: 1.6, rough: (l) => 0.42 + (1 - l) * 0.6 }));
 
 const planks = once(() => canvasTex(512, 512, (g, w, h, r) => {
   const n = 8, p = w / n;
@@ -79,7 +119,7 @@ const stone = once(() => canvasTex(512, 512, (g, w, h, r) => {
     }
   }
   blotch(g, w, h, r, 30, '70,92,40', 0.45); blotch(g, w, h, r, 30, '50,42,34', 0.35);
-}));
+}, { depth: 2.6 }));
 
 const plain = once(() => canvasTex(512, 512, (g, w, h, r) => {
   g.fillStyle = '#e2ded6'; g.fillRect(0, 0, w, h);
@@ -97,13 +137,29 @@ const shingle = once(() => canvasTex(512, 512, (g, w, h, r) => {
   }
 }));
 
+// How each bare (untextured) finish responds to light.
+const FINISH = {
+  matte: { roughness: 0.88 }, paint: { roughness: 0.32, envMapIntensity: 0.9 }, metal: { roughness: 0.38, metalness: 0.75, envMapIntensity: 1 },
+  glass: { roughness: 0.05, metalness: 0.1, envMapIntensity: 1.5 }, rubber: { roughness: 0.7 },
+};
+const TEXFINISH = { corrugated: { metalness: 0.35, envMapIntensity: 0.7 }, facade: { envMapIntensity: 0.9 } };
+export const ENV = 0.5; // sky reflection strength on ordinary surfaces
 const TEX = { facade, corrugated, planks, stone, plain, shingle };
 const cache = new Map();
-/** Cached matte material: a tint over one of the painted surfaces. */
-export function surf(color, tex = null) {
-  const key = color + '|' + tex;
-  if (!cache.has(key)) cache.set(key, new THREE.MeshLambertMaterial({ color, map: tex ? TEX[tex]() : null }));
-  return cache.get(key);
+/** Cached material: a tint over a painted surface or a bare finish. */
+export function surf(color, tex = null, glow = 0) {
+  const key = [color, tex, glow, LOW].join('|');
+  if (cache.has(key)) return cache.get(key);
+  const maps = TEX[tex] ? TEX[tex]() : {};
+  let m;
+  if (LOW) m = new THREE.MeshLambertMaterial({ color, map: maps.map || null });
+  else {
+    m = new THREE.MeshStandardMaterial({ color, envMapIntensity: ENV, roughness: maps.map ? 1 : 0.8, ...maps, ...(maps.map ? TEXFINISH[tex] : FINISH[tex] || FINISH.matte) });
+    if (maps.emissiveMap) { m.emissive.set(0xffffff); m.emissiveIntensity = 1.9; }
+  }
+  if (glow) { m.emissive.set(color); m.emissiveIntensity = glow; }
+  cache.set(key, m);
+  return m;
 }
 
 /** Box whose UVs are in tiles of `tile` metres, so detail never stretches. */
@@ -151,9 +207,38 @@ export function softFoliage(mat, sway = 0) {
     sh.fragmentShader = sh.fragmentShader.replace('#include <normal_fragment_begin>',
       'vec3 normal = normalize( vNormal );\nvec3 nonPerturbedNormal = normal;');
     if (sway) addSway(sh, sway);
+    addTranslucency(sh);
   };
   mat.customProgramCacheKey = () => 'foliage' + sway;
   return mat;
+}
+// Subsurface scattering for leaves: sunlight that enters the far side of a thin
+// leaf leaves the near side warmer and yellower. Strongest looking sunward.
+export function addTranslucency(sh, amount = 1) {
+  sh.fragmentShader = sh.fragmentShader.replace('#include <lights_fragment_begin>', `#include <lights_fragment_begin>
+    #if NUM_DIR_LIGHTS > 0
+    { vec3 sl = directionalLights[0].direction, sc = directionalLights[0].color;
+      float lit = clamp(directLight.color.g / max(sc.g, 1e-3), 0., 1.);      // leaves shade themselves, so keep some light in shadow
+      float thru = pow(saturate(dot(geometryViewDir, -sl)), 4.) * .5 + saturate(.35 - dot(geometryNormal, sl)) * .16;
+      reflectedLight.directDiffuse += sc * mix(.3, 1., lit) * thru * diffuseColor.rgb * vec3(1.15, 1.05, .42) * ${amount.toFixed(2)}; }
+    #endif`);
+}
+
+// Fresnel rim: a thin sky-lit edge that lifts a foreground subject off the
+// background. Never put this on opponents; it would outline their hiding spot.
+export function addRim(group, color, strength) {
+  group.traverse((o) => {
+    if (!o.isMesh) return;
+    o.material = o.material.clone();
+    o.material.onBeforeCompile = (sh) => {
+      sh.uniforms.uRim = { value: new THREE.Color(color).multiplyScalar(strength) };
+      sh.fragmentShader = 'uniform vec3 uRim;\n' + sh.fragmentShader.replace('#include <opaque_fragment>', `
+        { vec3 rn = normalize(normal), up = normalize((viewMatrix * vec4(0., 1., 0., 0.)).xyz);
+          outgoingLight += uRim * pow(1. - saturate(dot(rn, normalize(vViewPosition))), 3.5) * (.35 + .65 * saturate(dot(rn, up) * .5 + .5)); }
+        #include <opaque_fragment>`);
+    };
+    o.material.customProgramCacheKey = () => 'rim';
+  });
 }
 export const windTime = { value: 0 };
 export function addSway(sh, amount) {

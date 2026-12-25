@@ -51,8 +51,10 @@ export function loadGun(id) {
             o.material.transparent = false;
             o.material.opacity = 1;
             o.material.depthWrite = true;
+            o.material.envMapIntensity = 0.5;
           }
         });
+        inner.traverse((o) => { if (o.isMesh) { o.material.roughness = 0.5; o.material.metalness = 0.15; } }); // oiled steel, not chalk
         gunAssets[id] = inner;
       }).catch((e) => { delete gunLoads[id]; console.warn('[guns] failed to load', id, e); }));
 }
@@ -92,6 +94,7 @@ export function loadCharacter(id) {
             o.material.transparent = false;
             o.material.opacity = 1;
             o.material.depthWrite = true;
+            o.material.envMapIntensity = 0.5;
           }
         });
         charAssets[id] = { gltf: g, normScale: h > 0 ? RIG_HEIGHT / h : 1 };
