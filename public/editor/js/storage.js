@@ -36,10 +36,11 @@ export function saveLevel(level, thumb = null) {
   const existing = index.find(m => m.id === level.id);
   if (existing) {
     existing.name = level.name;
+    existing.biome = level.mapId;
     existing.updatedAt = level.updatedAt;
     if (thumb) existing.thumb = thumb;
   } else {
-    index.unshift({ id: level.id, name: level.name, updatedAt: level.updatedAt, thumb });
+    index.unshift({ id: level.id, name: level.name, biome: level.mapId, updatedAt: level.updatedAt, thumb });
   }
   index.sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || ''));
   saveIndex(index);

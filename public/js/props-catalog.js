@@ -1,11 +1,12 @@
 // The prop catalog: every placeable object in the game, as small factory
-// functions parameterized by a PRNG. Extracted from world.js so the map
-// editor can build pixel-identical props from a pinned per-instance seed
-// while the game's legacy scatter keeps feeding them its shared seeded
-// stream (rand() call order inside each builder is unchanged — determinism
-// across multiplayer peers depends on it).
+// functions of a PRNG. Each placed prop carries its own variant seed, so both
+// multiplayer peers (and the editor) build the same object from the same file.
+// A builder's leading draws set its size; add new cosmetic draws at the end or
+// saved maps will change shape.
 
 import * as THREE from 'three';
+import { mulberry32 } from './rng.js';
+import { surf, box, part, boxGeo, gableGeo, shrubGeo, softFoliage, addSway } from './prop-kit.js';
 import { GLTFLoader } from '../lib/GLTFLoader.js';
 
 // ---------------- Real prop models (Meshy GLBs in /assets/props) ----------------
@@ -65,13 +66,9 @@ function modelInstance(key, { height = null, width = null } = {}) {
 const lamb = (col) => new THREE.MeshLambertMaterial({ color: col, flatShading: true });
 const trunkMat = lamb(0x5a4632);
 const rockMat = lamb(0x7d7f78);
-const wallMat = lamb(0x8f8577);
 const woodMat = lamb(0x9a7444);
 const darkWood = lamb(0x6e4f2c);
 const pineColors = [0x39562e, 0x466b35, 0x2f4a28].map((col) => lamb(col));
-const containerColors = [0xa63c2e, 0x2e5d8a, 0x4e7042, 0x8a6a2e, 0x77574d].map((col) => lamb(col));
-const buildingColors = [0x8d8478, 0x7a8288, 0x9a8d72, 0x6e6a66, 0x8a7d6e].map((col) => lamb(col));
-const carColors = [0x9c3d32, 0x3d5e8a, 0x8f9295, 0x3f4245, 0x7d7440].map((col) => lamb(col));
 const barrelColors = [0xc26a2e, 0x3a6ea8, 0x5d6b3a, 0x8a4438].map((col) => lamb(col));
 
 export function makePine(rand) {
@@ -154,67 +151,82 @@ export function makeRock(rand) {
 
 export function makeRuin(rand) {
   const g = new THREE.Group();
-  const len = 4 + rand() * 5;
-  const h = 1.5 + rand() * 1.1;
-  const wall = new THREE.Mesh(new THREE.BoxGeometry(len, h, 0.6), wallMat);
-  wall.position.y = h / 2;
-  g.add(wall);
-  if (rand() < 0.5) {
-    const len2 = 2.5 + rand() * 3;
-    const h2 = 1.2 + rand() * 1.2;
-    const wall2 = new THREE.Mesh(new THREE.BoxGeometry(0.6, h2, len2), wallMat);
-    wall2.position.set(len / 2 - 0.3, h2 / 2, len2 / 2);
-    g.add(wall2);
+  const len = 4 + rand() * 5, h = 1.5 + rand() * 1.1, m = surf(0xc9c0ae, 'stone');
+  // Broken courses: the wall steps down toward its ends.
+  const wing = rand() < 0.5, len2 = wing ? 2.5 + rand() * 3 : 0, h2 = wing ? 1.2 + rand() * 1.2 : 0;
+  const n = Math.max(3, Math.round(len / 1.3)), w = len / n;
+  for (let i = 0; i < n; i++) {
+    const hh = h * (i === 0 || i === n - 1 ? 0.55 + rand() * 0.45 : 0.82 + rand() * 0.34);
+    box(g, w + 0.02, hh, 0.6, m, -len / 2 + w * (i + 0.5), hh / 2, 0, 2.6);
+  }
+  if (wing) {
+    const k = Math.max(2, Math.round(len2 / 1.3)), d = len2 / k;
+    for (let i = 0; i < k; i++) { const hh = h2 * (1 - (i / k) * 0.55 * rand()); box(g, 0.6, hh, d + 0.02, m, len / 2 - 0.3, hh / 2, d * (i + 0.5), 2.6); }
+  }
+  for (let i = 0; i < 5; i++) {
+    const s = 0.2 + rand() * 0.32, b = box(g, s * 1.5, s, s, m, (rand() - 0.5) * len, s * 0.4, 0.55 + rand() * 0.9, 2.6);
+    b.rotation.set(rand() * 0.5, rand() * 3, rand() * 0.5);
   }
   return { g, r: len / 2 };
 }
 
+const CONTAINER = [0xb5432f, 0x2f648f, 0x55794a, 0xbd8b35, 0x8a6552];
 export function makeContainer(rand) {
-  const g = new THREE.Group();
-  const box = new THREE.Mesh(new THREE.BoxGeometry(6, 2.6, 2.4), containerColors[(rand() * containerColors.length) | 0]);
-  box.position.y = 1.3;
-  g.add(box);
-  if (rand() < 0.35) { // stacked pair
-    const top = new THREE.Mesh(new THREE.BoxGeometry(6, 2.6, 2.4), containerColors[(rand() * containerColors.length) | 0]);
-    top.position.set(rand() * 0.6 - 0.3, 3.9, rand() * 0.4 - 0.2);
-    g.add(top);
-  }
+  const g = new THREE.Group(), dark = surf(0x33363a), steel = surf(0x8d9296);
+  const one = (y, ox, oz, col) => {
+    const m = surf(col, 'corrugated'), edge = surf(new THREE.Color(col).multiplyScalar(0.62).getHex());
+    box(g, 5.9, 2.4, 2.3, m, ox, y + 1.3, oz, 2.4);
+    for (const sx of [-2.95, 2.95]) for (const sz of [-1.13, 1.13]) box(g, 0.14, 2.6, 0.16, edge, ox + sx, y + 1.3, oz + sz);
+    for (const sy of [0.08, 2.52]) for (const sz of [-1.13, 1.13]) box(g, 6, 0.16, 0.16, edge, ox, y + sy, oz + sz);
+    for (const sy of [0.08, 2.52]) for (const sx of [-2.95, 2.95]) box(g, 0.14, 0.16, 2.3, edge, ox + sx, y + sy, oz);
+    for (const z of [-0.75, -0.3, 0.3, 0.75]) box(g, 0.05, 2.2, 0.05, steel, ox + 3, y + 1.3, oz + z);
+    box(g, 0.03, 2.3, 0.03, dark, ox + 2.98, y + 1.3, oz);
+  };
+  const col = CONTAINER[(rand() * 5) | 0];
+  one(0, 0, 0, col);
+  if (rand() < 0.35) { const c2 = CONTAINER[(rand() * 5) | 0]; const ox = rand() * 0.6 - 0.3; one(2.6, ox, rand() * 0.4 - 0.2, c2); }
   return g;
 }
 
 export function makeWarehouse(rand) {
   const g = new THREE.Group();
   const w = 10 + rand() * 6, d = 8 + rand() * 5, h = 5 + rand() * 2.5;
-  const body = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), lambCached(0x8d9091));
-  body.position.y = h / 2;
-  g.add(body);
-  const roof = new THREE.Mesh(new THREE.BoxGeometry(w * 0.5, 1.2, d * 0.5), lambCached(0x6e7173));
-  roof.position.y = h + 0.6;
-  g.add(roof);
+  const wall = surf([0xa9b0ae, 0x9a8f7c, 0x7f949c, 0xa5745a][(rand() * 4) | 0], 'corrugated');
+  const base = surf(0x9b958a, 'plain'), dark = surf(0x3b3f42), trim = surf(0xd8d3c6);
+  box(g, w, h, d, wall, 0, h / 2, 0, 3.4);
+  box(g, w + 0.16, 1, d + 0.16, base, 0, 0.5, 0, 4);
+  part(g, gableGeo(w + 0.7, d * 0.17, d + 0.9, 3), surf(0x6f6a66, 'corrugated'), 0, h, 0);
+  const doors = w > 12.5 ? [-w * 0.24, w * 0.24] : [0];
+  for (const s of [-1, 1]) {
+    for (const x of doors) {
+      box(g, 3.5, 3.6, 0.12, trim, x, 1.8, s * (d / 2 + 0.09));
+      box(g, 3.1, 3.3, 0.14, surf(0x66706f, 'corrugated'), x, 1.65, s * (d / 2 + 0.12), 1.6);
+      box(g, 3.8, 0.16, 1.3, dark, x, 3.85, s * (d / 2 + 0.6));
+    }
+    for (let x = -w / 2 + 1.6; x < w / 2 - 1; x += 2.6) box(g, 1.7, 0.7, 0.1, dark, x, h - 0.75, s * (d / 2 + 0.02));
+  }
+  for (let i = 0; i < 2; i++) { const vx = (i - 0.5) * w * 0.5; part(g, new THREE.CylinderGeometry(0.42, 0.42, 0.9, 10), trim, vx, h + d * 0.17, 0); part(g, new THREE.CylinderGeometry(0.1, 0.62, 0.35, 10), dark, vx, h + d * 0.17 + 0.6, 0); }
   return { g, r: Math.max(w, d) / 2 };
 }
 
 export function makeSmokestack(rand) {
-  const g = new THREE.Group();
-  const h = 16 + rand() * 8;
-  const stack = new THREE.Mesh(new THREE.CylinderGeometry(0.9, 1.4, h, 8), lambCached(0x6e4438));
-  stack.position.y = h / 2;
-  g.add(stack);
-  const band = new THREE.Mesh(new THREE.CylinderGeometry(1.05, 1.05, 1, 8), lambCached(0x4a2e26));
-  band.position.y = h * 0.85;
-  g.add(band);
+  const g = new THREE.Group(), h = 16 + rand() * 8;
+  part(g, new THREE.CylinderGeometry(0.9, 1.4, h, 14), surf(0xa8644c, 'stone'), 0, h / 2, 0);
+  box(g, 3.6, 1.6, 3.6, surf(0xa39c90, 'plain'), 0, 0.8, 0, 3);
+  for (const [f, c] of [[0.97, 0xd9d4c8], [0.86, 0xb5432f], [0.76, 0xd9d4c8]]) { const r = 1.4 - 0.5 * f + 0.05; part(g, new THREE.CylinderGeometry(r, r + 0.03, h * 0.09, 14), surf(c), 0, h * f, 0); }
+  for (let y = 1.8; y < h - 1; y += 0.9) box(g, 0.5, 0.05, 0.05, surf(0x44484a), 0, y, 1.5 - (y / h) * 0.5);
   return g;
 }
 
 export function makeTank(rand) {
-  const g = new THREE.Group();
-  const r = 2 + rand() * 1.2, h = 3.5 + rand() * 2;
-  const body = new THREE.Mesh(new THREE.CylinderGeometry(r, r, h, 10), lambCached(0x9aa2a6));
-  body.position.y = h / 2;
-  g.add(body);
-  const dome = new THREE.Mesh(new THREE.SphereGeometry(r, 10, 6, 0, Math.PI * 2, 0, Math.PI / 2), lambCached(0x8a9296));
-  dome.position.y = h;
-  g.add(dome);
+  const g = new THREE.Group(), r = 2 + rand() * 1.2, h = 3.5 + rand() * 2;
+  const m = surf([0xc6ccc9, 0xd2c4a4, 0x9fb0b4][(rand() * 3) | 0], 'plain'), dark = surf(0x4d5356);
+  part(g, new THREE.CylinderGeometry(r, r, h, 20), m, 0, h / 2, 0);
+  part(g, new THREE.CylinderGeometry(r * 0.12, r * 1.02, r * 0.3, 20), m, 0, h + r * 0.15, 0);
+  for (const y of [0.15, h * 0.5, h]) part(g, new THREE.CylinderGeometry(r + 0.06, r + 0.06, 0.12, 20), dark, 0, y, 0);
+  for (const x of [-0.25, 0.25]) box(g, 0.06, h + 0.6, 0.06, dark, x, h / 2 + 0.3, r + 0.22);
+  for (let y = 0.4; y < h; y += 0.45) box(g, 0.5, 0.05, 0.05, dark, 0, y, r + 0.22);
+  part(g, new THREE.CylinderGeometry(0.16, 0.16, 1.6, 8), dark, r + 0.5, 0.55, 0, 0, 0, Math.PI / 2);
   return { g, r };
 }
 
@@ -241,38 +253,76 @@ export function makeCrates(rand) {
   return g;
 }
 
+const PIPE = new THREE.CylinderGeometry(0.42, 0.42, 6, 14, 1, true), PIPE_IN = new THREE.CylinderGeometry(0.35, 0.35, 6, 14, 1, true);
+const pipeIn = new THREE.MeshLambertMaterial({ color: 0x2a211c, side: THREE.BackSide });
 export function makePipes(rand) {
-  const g = new THREE.Group();
-  for (let i = 0; i < 3; i++) {
-    const pipe = new THREE.Mesh(new THREE.CylinderGeometry(0.4, 0.4, 6, 8), lambCached(0x8a5a3c));
-    pipe.rotation.z = Math.PI / 2;
-    pipe.position.set(0, 0.4 + (i === 2 ? 0.7 : 0), i === 2 ? 0 : (i - 0.5) * 0.85);
-    g.add(pipe);
+  const g = new THREE.Group(), c = surf([0xa4704e, 0x8d9696, 0x9a5a40][(rand() * 3) | 0], 'plain');
+  for (const [y, z] of [[0.42, -0.86], [0.42, 0], [0.42, 0.86], [1.15, -0.43], [1.15, 0.43]]) {
+    part(g, PIPE, c, 0, y, z, 0, 0, Math.PI / 2); part(g, PIPE_IN, pipeIn, 0, y, z, 0, 0, Math.PI / 2);
   }
+  for (const x of [-1.8, 1.8]) box(g, 0.2, 0.16, 3, surf(0x8a6a44, 'planks'), x, 0.06, 0, 1);
   return g;
 }
 
+const PAINT = [0xd9cbb0, 0xc98f6a, 0xb9c3bd, 0xd8b77a, 0xc7a694, 0xa9b6c2];
 export function makeBuilding(rand) {
   const g = new THREE.Group();
   const w = 6 + rand() * 6, d = 6 + rand() * 6, h = 7 + rand() * 10;
-  const body = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), buildingColors[(rand() * buildingColors.length) | 0]);
-  body.position.y = h / 2;
-  g.add(body);
-  const ac = new THREE.Mesh(new THREE.BoxGeometry(1.6, 1, 1.6), lambCached(0x5f6266));
-  ac.position.set((rand() - 0.5) * w * 0.4, h + 0.5, (rand() - 0.5) * d * 0.4);
-  g.add(ac);
+  const m = surf(PAINT[(rand() * PAINT.length) | 0], 'facade'), trim = surf(0xe5dfd2, 'plain'), dark = surf(0x4a4d50);
+  const floors = Math.max(2, Math.round(h / 3.2)), geo = boxGeo(w, h, d);
+  // Whole bays and floors only, so windows never get sliced at a corner.
+  const uv = geo.attributes.uv, bays = [d, d, w, w, w, w].map((v) => Math.max(1, Math.round(v / 3)) / 4), oy = (rand() * 4 | 0) / 4;
+  for (let i = 0; i < 24; i++) { const f = i >> 2, top = f === 2 || f === 3; uv.setXY(i, top ? 0.01 : uv.getX(i) * bays[f], top ? 0.01 : oy + uv.getY(i) * floors / 4); }
+  part(g, geo, m, 0, h / 2, 0);
+  box(g, w + 0.2, 0.7, d + 0.2, surf(0xa59c8c, 'stone'), 0, 0.35, 0, 2.6);
+  for (const [bw, bd, x, z] of [[w + 0.5, 0.32, 0, d / 2 + 0.1], [w + 0.5, 0.32, 0, -d / 2 - 0.1], [0.32, d + 0.5, w / 2 + 0.1, 0], [0.32, d + 0.5, -w / 2 - 0.1, 0]]) box(g, bw, 0.95, bd, trim, x, h + 0.25, z, 3);
+  box(g, w, 0.1, d, surf(0x6d6860, 'plain'), 0, h + 0.03, 0, 4);
+  for (const s of [-1, 1]) {
+    box(g, 1.5, 2.5, 0.16, trim, 0, 1.25, s * (d / 2 + 0.06)); box(g, 1.1, 2.2, 0.2, surf([0x5d3a2a, 0x2f4c58, 0x39513a][(rand() * 3) | 0], 'planks'), 0, 1.1, s * (d / 2 + 0.08), 1);
+    box(g, 2.6, 0.12, 1.1, surf([0xb5432f, 0x3f6f6a, 0xc9a24a][(rand() * 3) | 0]), 0, 2.75, s * (d / 2 + 0.55)).rotation.x = s * 0.22;
+    if (h > 9) for (let f = 1; f < floors; f += 2) { const bx = w * 0.27 * (f % 4 === 1 ? 1 : -1); box(g, 2, 0.14, 1, trim, bx, (f * h) / floors + 0.1, s * (d / 2 + 0.5)); box(g, 2, 0.75, 0.06, dark, bx, (f * h) / floors + 0.5, s * (d / 2 + 0.98)); }
+  }
+  box(g, 2.2, 2.2, 2.4, trim, (rand() - 0.5) * w * 0.4, h + 1.1, (rand() - 0.5) * d * 0.4, 3);
+  part(g, new THREE.CylinderGeometry(0.75, 0.75, 1.5, 10), surf(0x8a6a4c, 'planks'), w * 0.28, h + 1.4, -d * 0.28);
+  box(g, 1.2, 0.8, 0.9, dark, -w * 0.3, h + 0.5, d * 0.28);
   return { g, r: Math.max(w, d) / 2 };
 }
 
+export function makeHouse(rand) {
+  const g = new THREE.Group(), w = 7 + rand() * 3, d = 5.6 + rand() * 1.4, h = rand() < 0.4 ? 3.1 : 5.6;
+  const m = surf(PAINT[(rand() * PAINT.length) | 0], 'plain'), trim = surf(0xefe9dc), glass = surf(0x3a4d57), door = surf([0x6b3f2a, 0x2f5a5c, 0x7a2e26][(rand() * 3) | 0], 'planks');
+  const rh = d * 0.36, roof = surf([0x9c4c36, 0x5f5a58, 0x7d5a42][(rand() * 3) | 0], 'shingle');
+  box(g, w, h, d, m, 0, h / 2, 0, 5);
+  box(g, w + 0.16, 0.6, d + 0.16, surf(0xa59c8c, 'stone'), 0, 0.3, 0, 2.6);
+  part(g, gableGeo(w - 0.02, rh - 0.08, d - 0.02, 5), m, 0, h - 0.02, 0);
+  part(g, gableGeo(w + 0.9, rh, d + 1, 2.4), roof, 0, h + 0.02, 0);
+  box(g, 0.8, 1.9, 0.8, surf(0xa8644c, 'stone'), w * 0.3, h + rh * 0.8, d * 0.12, 1.6);
+  for (const s of [-1, 1]) {
+    for (let f = 0; f < (h > 4 ? 2 : 1); f++) for (const x of [-w * 0.31, 0, w * 0.31]) {
+      if (f === 0 && x === 0) continue;
+      const y = 1.55 + f * 2.6;
+      box(g, 1.24, 1.44, 0.1, trim, x, y, s * (d / 2 + 0.03)); box(g, 1, 1.2, 0.14, glass, x, y, s * (d / 2 + 0.03)); box(g, 0.05, 1.2, 0.18, trim, x, y, s * (d / 2 + 0.03));
+      for (const k of [-0.83, 0.83]) box(g, 0.36, 1.4, 0.08, door, x + k, y, s * (d / 2 + 0.04), 1);
+    }
+    box(g, 1.2, 2.2, 0.12, trim, 0, 1.2, s * (d / 2 + 0.03)); box(g, 0.95, 2, 0.16, door, 0, 1.1, s * (d / 2 + 0.04), 1); box(g, 1.6, 0.22, 0.9, surf(0xa39c90, 'plain'), 0, 0.11, s * (d / 2 + 0.5), 2);
+  }
+  return { g, r: Math.max(w, d) / 2 };
+}
+
+const CARS = [0xb1402f, 0x3d6a95, 0xc4c6c3, 0x3d4246, 0x9a8a45, 0x5c7a5e];
+const WHEEL = new THREE.CylinderGeometry(0.36, 0.36, 0.24, 12).rotateZ(Math.PI / 2), HUB = new THREE.CylinderGeometry(0.17, 0.17, 0.26, 8).rotateZ(Math.PI / 2);
+const cabin = (w, h, l, slopeF, slopeB) => {
+  const b = new THREE.BoxGeometry(w, h, l), p = b.attributes.position;
+  for (let i = 0; i < p.count; i++) if (p.getY(i) > 0) { p.setX(i, p.getX(i) * 0.84); p.setZ(i, p.getZ(i) + (p.getZ(i) < 0 ? slopeF : -slopeB)); }
+  b.computeVertexNormals(); return b;
+};
+const CABIN = cabin(1.66, 0.62, 2.35, 0.62, 0.38), GLASS = cabin(1.69, 0.44, 2.28, 0.46, 0.28);
 export function makeCar(rand) {
-  const g = new THREE.Group();
-  const mat = carColors[(rand() * carColors.length) | 0];
-  const body = new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.65, 4.2), mat);
-  body.position.y = 0.65;
-  g.add(body);
-  const cab = new THREE.Mesh(new THREE.BoxGeometry(1.7, 0.55, 2.2), mat);
-  cab.position.set(0, 1.2, 0.1);
-  g.add(cab);
+  const g = new THREE.Group(), m = surf(CARS[(rand() * CARS.length) | 0]), dark = surf(0x1f2326), glass = surf(0x2d3d46), chrome = surf(0xb9bdbd);
+  box(g, 1.86, 0.52, 4.2, m, 0, 0.66, 0); box(g, 1.8, 0.16, 4.1, dark, 0, 0.38, 0);
+  part(g, CABIN, m, 0, 1.21, 0.22); part(g, GLASS, glass, 0, 1.2, 0.22);
+  for (const x of [-0.84, 0.84]) for (const z of [-1.32, 1.32]) { part(g, WHEEL, dark, x, 0.36, z); part(g, HUB, chrome, x, 0.36, z); }
+  for (const z of [-2.13, 2.13]) { box(g, 1.8, 0.2, 0.14, chrome, 0, 0.5, z); for (const x of [-0.66, 0.66]) box(g, 0.34, 0.16, 0.08, surf(z < 0 ? 0xf3ecd2 : 0xa02a20), x, 0.76, z * 0.992); }
   return g;
 }
 
@@ -299,36 +349,31 @@ export function makePlatform(rand) {
 }
 
 export function makeOrePile(rand) {
-  const g = new THREE.Group();
-  const r = 1.8 + rand() * 1.6;
-  const pile = new THREE.Mesh(new THREE.ConeGeometry(r, r * 0.9, 7), lambCached(0x6b5a44));
-  pile.position.y = r * 0.45;
-  g.add(pile);
+  const g = new THREE.Group(), r = 1.8 + rand() * 1.6;
+  const geo = new THREE.ConeGeometry(r, r * 0.9, 16, 5), p = geo.attributes.position, k = rand() * 50;
+  for (let i = 0; i < p.count; i++) {
+    const a = Math.atan2(p.getZ(i), p.getX(i)), f = 1 + 0.13 * Math.sin(a * 3 + k) + 0.08 * Math.sin(a * 7 + k * 2 + p.getY(i) * 3);
+    p.setX(i, p.getX(i) * f); p.setZ(i, p.getZ(i) * f); if (p.getY(i) > r * 0.3) p.setY(i, r * 0.3 + (p.getY(i) - r * 0.3) * 0.6);
+  }
+  geo.computeVertexNormals();
+  part(g, geo, surf([0xb08a5a, 0x8f7a62, 0xa39a8a][(rand() * 3) | 0], 'plain'), 0, r * 0.43, 0);
   return { g, r };
 }
 
-export function makeTimberStack(rand) {
-  const g = new THREE.Group();
-  for (let row = 0; row < 3; row++) {
-    for (let i = 0; i < 3 - row; i++) {
-      const log = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.22, 4.5, 7), woodMat);
-      log.rotation.z = Math.PI / 2;
-      log.position.set(0, 0.25 + row * 0.42, (i - (2 - row) / 2) * 0.5);
-      g.add(log);
-    }
-  }
+const LOG = new THREE.CylinderGeometry(0.25, 0.25, 4.5, 10);
+export function makeTimberStack() {
+  const g = new THREE.Group(), bark = surf(0x8a6646, 'planks');
+  for (let row = 0; row < 4; row++) for (let i = 0; i < 5 - row; i++) part(g, LOG, bark, ((row * 7 + i * 3) % 5 - 2) * 0.06, 0.28 + row * 0.43, (i - (4 - row) / 2) * 0.5, 0, 0, Math.PI / 2);
+  for (const x of [-1.5, 1.5]) for (const z of [-1.35, 1.35]) box(g, 0.12, 1.5, 0.12, darkWood, x, 0.75, z);
   return g;
 }
 
 export function makeShed(rand) {
-  const g = new THREE.Group();
-  const body = new THREE.Mesh(new THREE.BoxGeometry(3.6, 2.6, 3), darkWood);
-  body.position.y = 1.3;
-  g.add(body);
-  const roof = new THREE.Mesh(new THREE.BoxGeometry(4.2, 0.2, 3.6), woodMat);
-  roof.position.y = 2.8;
-  roof.rotation.z = 0.12;
-  g.add(roof);
+  const g = new THREE.Group(), wall = surf([0x9a7a58, 0x7f8a78, 0x94604a][(rand() * 3) | 0], 'planks'), trim = surf(0xd8cfbc), dark = surf(0x33383a);
+  box(g, 3.6, 2.4, 3, wall, 0, 1.2, 0, 1.8);
+  part(g, gableGeo(3.56, 0.86, 2.96, 1.8), wall, 0, 2.38, 0); part(g, gableGeo(4.2, 0.95, 3.7, 2.4), surf(0x6b5f56, 'shingle'), 0, 2.42, 0);
+  box(g, 1.1, 1.95, 0.08, trim, -0.7, 1, 1.52); box(g, 0.92, 1.85, 0.12, surf(0x5d4632, 'planks'), -0.7, 0.95, 1.52, 1);
+  for (const [x, z] of [[0.85, 1.52], [0, -1.52]]) { box(g, 0.98, 0.88, 0.08, trim, x, 1.4, z); box(g, 0.8, 0.7, 0.12, dark, x, 1.4, z); box(g, 0.05, 0.7, 0.14, trim, x, 1.4, z); }
   return g;
 }
 
@@ -347,147 +392,183 @@ export function makeBarrel(rand) {
   const b = new THREE.Mesh(new THREE.CylinderGeometry(0.38, 0.38, 0.95, 9), barrelColors[colIdx]);
   b.position.y = 0.48;
   g.add(b);
-  const rim = new THREE.Mesh(new THREE.CylinderGeometry(0.4, 0.4, 0.08, 9), lambCached(0x3a3d40));
+  const rim = new THREE.Mesh(new THREE.CylinderGeometry(0.4, 0.4, 0.08, 9), surf(0x3a3d40));
   rim.position.y = 0.6;
   g.add(rim);
   return g;
 }
 
-export function makeHay(rand) {
-  const g = new THREE.Group();
-  const bale = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.95, 0.95), lambCached(0xd9c26a));
-  bale.position.y = 0.48;
-  g.add(bale);
-  const band = new THREE.Mesh(new THREE.BoxGeometry(1.42, 0.14, 0.97), lambCached(0x8a6a2e));
-  band.position.y = 0.55;
-  g.add(band);
+export function makeHay() {
+  const g = new THREE.Group(), m = surf(0xe0c468, 'planks');
+  box(g, 1.4, 0.95, 0.95, m, 0, 0.48, 0, 0.8);
+  for (const x of [-0.35, 0.35]) box(g, 0.05, 0.97, 0.97, surf(0x8a5f34), x, 0.48, 0);
   return g;
 }
 
-export function makeSpool(rand) {
-  const g = new THREE.Group();
-  for (const y of [0.08, 1.0]) {
-    const disc = new THREE.Mesh(new THREE.CylinderGeometry(0.75, 0.75, 0.14, 12), woodMat);
-    disc.position.y = y;
-    g.add(disc);
-  }
-  const core = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.32, 0.9, 9), darkWood);
-  core.position.y = 0.54;
-  g.add(core);
+const DISC = new THREE.CylinderGeometry(0.75, 0.75, 0.12, 18), CORE = new THREE.CylinderGeometry(0.38, 0.38, 0.9, 12);
+export function makeSpool() {
+  const g = new THREE.Group(), w = surf(0xb48d5c, 'planks');
+  part(g, DISC, w, 0, 0.08, 0); part(g, DISC, w, 0, 1, 0); part(g, CORE, surf(0x2c2f31), 0, 0.54, 0);
   return g;
 }
 
 export function makePallet(rand) {
-  const g = new THREE.Group();
-  const p = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.14, 1.5), woodMat);
-  p.position.y = 0.12;
-  g.add(p);
-  if (rand() < 0.5) {
-    const box = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.8, 0.9), lambCached(0xa88a5c));
-    box.position.y = 0.6;
-    g.add(box);
-  }
+  const g = new THREE.Group(), w = surf(0xb48d5c, 'planks'), loaded = rand() < 0.5;
+  for (const z of [-0.62, -0.31, 0, 0.31, 0.62]) box(g, 1.5, 0.04, 0.22, w, 0, 0.16, z, 1);
+  for (const x of [-0.66, 0, 0.66]) box(g, 0.12, 0.13, 1.5, w, x, 0.07, 0, 1);
+  if (loaded) for (let y = 0; y < 3; y++) for (let i = 0; i < 2; i++) box(g, y % 2 ? 1.25 : 0.62, 0.28, y % 2 ? 0.62 : 1.25, surf(0xcfc3a8, 'plain'), y % 2 ? 0 : (i - 0.5) * 0.65, 0.33 + y * 0.29, y % 2 ? (i - 0.5) * 0.65 : 0, 1.5);
   return g;
 }
 
-export function makeFence(rand) {
-  const g = new THREE.Group();
-  for (const px of [-1.4, 1.4]) {
-    const post = new THREE.Mesh(new THREE.BoxGeometry(0.14, 1.2, 0.14), darkWood);
-    post.position.set(px, 0.6, 0);
-    g.add(post);
-  }
-  for (const py of [0.5, 0.95]) {
-    const rail = new THREE.Mesh(new THREE.BoxGeometry(3.1, 0.12, 0.1), woodMat);
-    rail.position.y = py;
-    g.add(rail);
-  }
+export function makeFence() {
+  const g = new THREE.Group(), w = surf(0x9c7d58, 'planks');
+  for (const x of [-1.45, 0, 1.45]) box(g, 0.15, 1.25, 0.15, w, x, 0.6, 0, 1);
+  for (const [y, t] of [[0.42, 0.02], [0.78, -0.015], [1.08, 0.01]]) box(g, 3.1, 0.13, 0.06, w, 0, y, 0.09, 1).rotation.z = t;
   return g;
 }
 
-export function makePlanter(rand) {
+const PLANT = shrubGeo(77, { lobes: 3, cards: 34, spread: 0.36, leaf: 0.24 });
+export const leafMat = softFoliage(new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide }), 0.012);
+export function makePlanter() {
   const g = new THREE.Group();
-  const box = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.6, 0.7), lambCached(0x8a5a3c));
-  box.position.y = 0.3;
-  g.add(box);
-  const bush = new THREE.Mesh(new THREE.IcosahedronGeometry(0.55, 0), pineColors[(rand() * 3) | 0]);
-  bush.position.y = 0.85;
-  g.add(bush);
+  box(g, 1.5, 0.55, 0.75, surf(0xb9b1a2, 'plain'), 0, 0.28, 0, 2); box(g, 1.6, 0.1, 0.85, surf(0xd0c9ba), 0, 0.55, 0);
+  part(g, PLANT, leafMat, 0, 0.48, 0).scale.set(0.75, 0.62, 0.42);
   return g;
 }
 
-export function makeBench(rand) {
-  const g = new THREE.Group();
-  const seat = new THREE.Mesh(new THREE.BoxGeometry(1.8, 0.12, 0.5), woodMat);
-  seat.position.y = 0.5;
-  g.add(seat);
-  for (const px of [-0.7, 0.7]) {
-    const leg = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.5, 0.5), darkWood);
-    leg.position.set(px, 0.25, 0);
-    g.add(leg);
-  }
+export function makeBench() {
+  const g = new THREE.Group(), w = surf(0xa8794a, 'planks'), d = surf(0x3b4042);
+  for (const z of [-0.17, 0, 0.17]) box(g, 1.8, 0.05, 0.14, w, 0, 0.48, z, 1);
+  for (const y of [0.68, 0.86]) box(g, 1.8, 0.13, 0.05, w, 0, y, -0.27, 1);
+  for (const x of [-0.72, 0.72]) { box(g, 0.07, 0.48, 0.46, d, x, 0.24, 0); box(g, 0.07, 0.5, 0.06, d, x, 0.7, -0.24); }
   return g;
 }
 
-export function makeTuft(rand) {
-  const g = new THREE.Group();
-  const n = 2 + ((rand() * 2) | 0);
-  for (let i = 0; i < n; i++) {
-    const blade = new THREE.Mesh(new THREE.ConeGeometry(0.14, 0.5 + rand() * 0.4, 4), pineColors[(rand() * 3) | 0]);
-    blade.position.set(rand() * 0.5 - 0.25, 0.25, rand() * 0.5 - 0.25);
-    g.add(blade);
-  }
-  return g;
-}
-
+const TUFT = shrubGeo(5, { lobes: 1, cards: 26, leaf: 0.5, hi: 0x9aa850 });
+export function makeTuft(rand) { const g = new THREE.Group(); part(g, TUFT, leafMat).scale.setScalar(0.5 + rand() * 0.25); return g; }
 export function makePebble(rand) {
-  const r = 0.2 + rand() * 0.3;
-  const p = new THREE.Mesh(new THREE.IcosahedronGeometry(r, 0), rockMat);
-  p.scale.y = 0.6;
-  const g = new THREE.Group();
-  g.add(p);
+  const r = 0.2 + rand() * 0.3, g = new THREE.Group(), inst = modelInstance('rockCluster', { width: r * 2.4 });
+  if (inst) g.add(inst); else part(g, new THREE.IcosahedronGeometry(r, 0), rockMat);
   return g;
 }
 
-// One-color materials that used to be created inline per world; cached so
-// repeated builds (and the editor) don't allocate duplicates.
-const _matCache = new Map();
-function lambCached(col) {
-  if (!_matCache.has(col)) _matCache.set(col, lamb(col));
-  return _matCache.get(col);
+// --- wild cover ---
+const SHRUBS = [11, 23, 37].map((s, i) => shrubGeo(s, { lobes: 4 + (i % 2), hi: [0x7f9c40, 0x93a148, 0x6c8f3e][i] }));
+const LEAN_SHRUB = new THREE.SphereGeometry(1, 8, 6);
+export function makeBush(rand) {
+  const g = new THREE.Group(), s = 1.05 + rand() * 0.75, i = (rand() * 3) | 0;
+  part(g, SHRUBS[i], leafMat).scale.set(s, s * (0.85 + rand() * 0.25), s);
+  // Leaf cards are full of holes; sightlines test this solid core instead.
+  const proxy = new THREE.Group(); part(proxy, LEAN_SHRUB, leafMat, 0, 0.5 * s, 0).scale.set(1.02 * s, 0.66 * s, 1.02 * s);
+  g.userData.proxy = proxy;
+  return { g, r: s };
+}
+export function makeOutcrop(rand) {
+  const g = new THREE.Group(), r = 2.6 + rand() * 2.2;
+  for (const [f, x, z] of [[1, 0, 0], [0.62, r * 0.8, r * 0.3 * (rand() - 0.5)], [0.5, -r * 0.55, r * 0.62]]) {
+    const inst = modelInstance('rock', { width: r * 2 * f }) || new THREE.Mesh(new THREE.IcosahedronGeometry(r * f, 1), rockMat);
+    inst.position.set(x, -0.12 * r * f, z); inst.rotation.y = rand() * 6.28; inst.scale.y *= 0.95 + rand() * 0.5;
+    g.add(inst);
+  }
+  return { g, r: r * 1.25 };
+}
+const TRUNK = new THREE.CylinderGeometry(0.3, 0.42, 5.4, 10), STUB = new THREE.CylinderGeometry(0.07, 0.12, 0.8, 6), STUMP = new THREE.CylinderGeometry(0.42, 0.6, 0.75, 10), RING = new THREE.CylinderGeometry(0.4, 0.4, 0.04, 10);
+export function makeLog() {
+  const g = new THREE.Group(), b = surf(0x7a5d43, 'planks');
+  part(g, TRUNK, b, 0, 0.36, 0, 0, 0, Math.PI / 2 + 0.02); part(g, STUB, b, 0.9, 0.8, 0.1, 0.3, 0, -0.5); part(g, STUB, b, -1.2, 0.55, 0.4, 1.2, 0, 0.2);
+  return g;
+}
+export function makeStump() { const g = new THREE.Group(); part(g, STUMP, surf(0x7a5d43, 'planks'), 0, 0.34, 0); part(g, RING, surf(0xd0aa74), 0, 0.72, 0); return g; }
+
+// --- built cover ---
+const JERSEY = (() => { const s = new THREE.Shape(); [[-0.34, 0], [0.34, 0], [0.32, 0.2], [0.13, 0.42], [0.1, 0.95], [-0.1, 0.95], [-0.13, 0.42], [-0.32, 0.2]].forEach(([x, y], i) => (i ? s.lineTo(x, y) : s.moveTo(x, y))); return new THREE.ExtrudeGeometry(s, { depth: 2.8, bevelEnabled: false }).translate(0, 0, -1.4).rotateY(Math.PI / 2); })();
+export function makeBarrier(rand) { const g = new THREE.Group(); part(g, JERSEY, surf(rand() < 0.75 ? 0xc3beb2 : 0xc98a3a)); return g; }
+const BAG = new THREE.SphereGeometry(0.42, 8, 6).scale(1, 0.36, 0.6);
+export function makeSandbags() {
+  const g = new THREE.Group(), m = surf(0xb7a070, 'plain');
+  for (let y = 0; y < 4; y++) for (let i = 0; i < 5 - (y > 2 ? 1 : 0); i++) { const a = -0.62 + (i + (y % 2) * 0.5) * 0.31; part(g, BAG, m, Math.sin(a) * 2.2, 0.14 + y * 0.25, 2 - Math.cos(a) * 2.2, 0, -a, 0); }
+  return g;
+}
+const TIRE = new THREE.TorusGeometry(0.4, 0.17, 7, 14).rotateX(Math.PI / 2);
+export function makeTires(rand) { const g = new THREE.Group(), m = surf(0x2b2d2e); for (const [x, z, n] of [[0, 0, 4], [1.05, 0.2, 2 + ((rand() * 2) | 0)], [0.4, 0.95, 2]]) for (let y = 0; y < n; y++) part(g, TIRE, m, x - 0.4 + (rand() - 0.5) * 0.12, 0.17 + y * 0.31, z - 0.3 + (rand() - 0.5) * 0.12); return g; }
+const POST = new THREE.CylinderGeometry(0.07, 0.11, 5.4, 8), POLE = new THREE.CylinderGeometry(0.13, 0.19, 9, 8);
+export function makeLamp() { const g = new THREE.Group(), d = surf(0x3a4244); part(g, POST, d, 0, 2.7, 0); box(g, 0.08, 0.08, 1.3, d, 0, 5.35, 0.6); box(g, 0.3, 0.14, 0.62, d, 0, 5.33, 1.2); box(g, 0.24, 0.05, 0.5, surf(0xfff0c4), 0, 5.24, 1.2); return g; }
+export function makePole() { const g = new THREE.Group(), w = surf(0x7d6248, 'planks'); part(g, POLE, w, 0, 4.5, 0); for (const y of [8.4, 7.7]) { box(g, 2.2, 0.12, 0.14, w, 0, y, 0, 1); for (const x of [-0.95, -0.4, 0.4, 0.95]) box(g, 0.1, 0.18, 0.1, surf(0xcfd6d2), x, y + 0.14, 0); } return g; }
+export function makeStoneBlock(rand) {
+  const g = new THREE.Group(), w = 2.2 + rand() * 1.2, h = 1.5 + rand() * 0.9, d = 1.7 + rand() * 0.8, m = surf([0xdcc49a, 0xcdb48a, 0xe2d2b0][(rand() * 3) | 0], 'plain');
+  box(g, w, h, d, m, 0, h / 2, 0, 3); if (rand() < 0.45) box(g, w * 0.8, h * 0.75, d * 0.85, m, (rand() - 0.5) * 0.5, h * 1.375, 0, 3).rotation.y = (rand() - 0.5) * 0.4;
+  return g;
+}
+export function makeDigger(rand) {
+  const g = new THREE.Group(), y = surf(0xd99a2b), d = surf(0x2c2f31), gl = surf(0x34454e);
+  for (const x of [-1.25, 1.25]) { box(g, 0.62, 0.85, 3.9, d, x, 0.45, 0); for (const z of [-1.4, -0.5, 0.5, 1.4]) part(g, HUB, surf(0x6a6f70), x, 0.42, z).scale.set(2.6, 1.6, 1.6); }
+  box(g, 2.7, 1.1, 3.2, y, 0, 1.6, 0.4); box(g, 2.5, 0.8, 1.1, d, 0, 1.7, 1.9); box(g, 1.1, 1.5, 1.5, y, -0.75, 2.7, -0.45); box(g, 1.14, 0.9, 1.3, gl, -0.75, 2.85, -0.5);
+  const lift = 0.5 + rand() * 0.25;
+  box(g, 0.42, 0.5, 4.2, y, 0.35, 3.1, -2.7).rotation.x = lift; box(g, 0.34, 2.6, 0.42, y, 0.35, 2.9, -4.7).rotation.x = 0.28; box(g, 1.1, 0.9, 0.9, d, 0.35, 1.35, -4.9);
+  return g;
 }
 
 /**
- * The authoritative list of level-file prop types.
- * make(rand) -> { g, r? }; block(r) -> movement-blocker radius used by
- * authored levels (mirrors the radii the stock scatter passes to addProp).
- * penetrable = blocks sightlines but not bullets (trees); decor = visual only.
+ * make(rand) -> group | { g, r }.
+ * block(r): movement radius for round props; `box: true` props use their own
+ *   oriented footprint instead, so you can stand flush against a wall.
+ * penetrable: blocks sight but not bullets. decor: visual only.
+ * foot: clearance radius the map generator keeps around it.
+ * align: tilts with the slope. sink: metres buried so edges never float.
  */
 export const CATALOG = {
-  pine:        { make: (r) => ({ g: makePine(r) }),        block: () => 1.0, penetrable: true, label: 'Pine' },
-  deadTree:    { make: (r) => ({ g: makeDeadTree(r) }),    block: () => 0.5, penetrable: true, label: 'Dead tree' },
-  cityTree:    { make: (r) => ({ g: makeCityTree(r) }),    block: () => 0.6, penetrable: true, label: 'City tree' },
-  rock:        { make: makeRock,                           block: (r) => r * 0.9, label: 'Boulder' },
-  ruin:        { make: makeRuin,                           block: (r) => r, label: 'Ruin wall' },
-  container:   { make: (r) => ({ g: makeContainer(r) }),   block: () => 3.2, label: 'Container' },
-  warehouse:   { make: makeWarehouse,                      block: (r) => r, label: 'Warehouse' },
-  tank:        { make: makeTank,                           block: (r) => r, label: 'Tank' },
-  smokestack:  { make: (r) => ({ g: makeSmokestack(r) }),  block: () => 1.5, label: 'Smokestack' },
-  crates:      { make: (r) => ({ g: makeCrates(r) }),      block: () => 1.4, label: 'Crates' },
-  pipes:       { make: (r) => ({ g: makePipes(r) }),       block: () => 1.2, label: 'Pipes' },
-  building:    { make: makeBuilding,                       block: (r) => r, label: 'Building' },
-  car:         { make: (r) => ({ g: makeCar(r) }),         block: () => 1.6, label: 'Car' },
-  shed:        { make: (r) => ({ g: makeShed(r) }),        block: () => 1.8, label: 'Shed' },
-  platform:    { make: makePlatform,                       block: (r) => r, label: 'Lookout deck' },
-  orePile:     { make: makeOrePile,                        block: (r) => r * 0.9, label: 'Ore pile' },
-  timberStack: { make: (r) => ({ g: makeTimberStack(r) }), block: () => 1.8, label: 'Timber' },
-  barrel:      { make: (r) => ({ g: makeBarrel(r) }),      block: () => 0.5, label: 'Barrel' },
-  hay:         { make: (r) => ({ g: makeHay(r) }),         block: () => 0.8, label: 'Hay bale' },
-  spool:       { make: (r) => ({ g: makeSpool(r) }),       block: () => 0.8, label: 'Spool' },
-  pallet:      { make: (r) => ({ g: makePallet(r) }),      block: () => 0.8, label: 'Pallet' },
-  fence:       { make: (r) => ({ g: makeFence(r) }),       block: () => 1.4, label: 'Fence' },
-  planter:     { make: (r) => ({ g: makePlanter(r) }),     block: () => 0.8, label: 'Planter' },
-  bench:       { make: (r) => ({ g: makeBench(r) }),       block: () => 0.9, label: 'Bench' },
-  tuft:        { make: (r) => ({ g: makeTuft(r) }),        block: () => 0, decor: true, label: 'Grass tuft' },
-  pebble:      { make: (r) => ({ g: makePebble(r) }),      block: () => 0, decor: true, label: 'Pebble' },
+  pine: { make: makePine, block: () => 0.7, penetrable: true, foot: 1.9, sway: 0.004, sink: 0.15, label: 'Pine' },
+  cityTree: { make: makeCityTree, block: () => 0.5, penetrable: true, foot: 2.1, sway: 0.004, sink: 0.1, label: 'Broadleaf tree' },
+  deadTree: { make: makeDeadTree, block: () => 0.5, penetrable: true, foot: 1.4, sink: 0.1, label: 'Dead tree' },
+  bush: { make: makeBush, block: () => 0, penetrable: true, foot: 1.1, sink: 0.12, label: 'Bush' },
+  rock: { make: makeRock, block: (r) => r * 0.95, mesh: true, foot: 2, sink: 0.25, label: 'Boulder' },
+  outcrop: { make: makeOutcrop, block: (r) => r, mesh: true, foot: 5, sink: 0.4, label: 'Rock outcrop' },
+  ruin: { make: makeRuin, box: true, foot: 3.6, sink: 0.25, label: 'Ruin wall' },
+  log: { make: makeLog, box: true, align: true, foot: 2.6, sink: 0.05, label: 'Fallen log' },
+  stump: { make: makeStump, block: () => 0.5, foot: 0.8, sink: 0.05, label: 'Stump' },
+  sandbags: { make: makeSandbags, box: true, align: true, foot: 1.8, sink: 0.03, label: 'Sandbags' },
+  barrier: { make: makeBarrier, box: true, align: true, foot: 1.6, sink: 0.03, label: 'Concrete barrier' },
+  container: { make: makeContainer, box: true, foot: 3.5, label: 'Container' },
+  warehouse: { make: makeWarehouse, box: true, foot: 8.5, label: 'Warehouse' },
+  building: { make: makeBuilding, box: true, foot: 6.6, label: 'Apartment block' },
+  house: { make: makeHouse, box: true, foot: 5.4, label: 'House' },
+  shed: { make: makeShed, box: true, foot: 2.6, label: 'Shed' },
+  tank: { make: makeTank, block: (r) => r, foot: 3.3, label: 'Tank' },
+  smokestack: { make: makeSmokestack, box: true, foot: 2.6, label: 'Smokestack' },
+  platform: { make: makePlatform, box: true, deck: true, foot: 3, label: 'Lookout deck' },
+  stoneBlock: { make: makeStoneBlock, box: true, foot: 2, sink: 0.1, label: 'Cut stone' },
+  orePile: { make: makeOrePile, block: (r) => r, mesh: true, foot: 3, sink: 0.2, label: 'Spoil heap' },
+  digger: { make: makeDigger, box: true, foot: 4.4, label: 'Excavator' },
+  timberStack: { make: makeTimberStack, box: true, align: true, foot: 2.6, label: 'Timber' },
+  crates: { make: makeCrates, box: true, foot: 1.8, label: 'Crates' },
+  pipes: { make: makePipes, box: true, align: true, foot: 3.2, label: 'Pipes' },
+  car: { make: makeCar, box: true, align: true, foot: 2.3, label: 'Car' },
+  barrel: { make: makeBarrel, block: () => 0.45, foot: 0.7, label: 'Barrel' },
+  tires: { make: makeTires, box: true, foot: 1.2, label: 'Tires' },
+  spool: { make: makeSpool, block: () => 0.75, foot: 1, label: 'Spool' },
+  pallet: { make: makePallet, box: true, align: true, foot: 1.2, label: 'Pallet' },
+  hay: { make: makeHay, box: true, align: true, foot: 1, label: 'Hay bale' },
+  fence: { make: makeFence, box: true, align: true, foot: 1.6, sink: 0.05, label: 'Fence' },
+  planter: { make: makePlanter, box: true, foot: 1, label: 'Planter' },
+  bench: { make: makeBench, box: true, foot: 1.1, label: 'Bench' },
+  lamp: { make: makeLamp, block: () => 0.2, foot: 0.8, label: 'Street lamp' },
+  pole: { make: makePole, block: () => 0.3, foot: 0.9, sink: 0.2, label: 'Utility pole' },
+  tuft: { make: makeTuft, decor: true, foot: 0.5, label: 'Grass tuft' },
+  pebble: { make: makePebble, decor: true, foot: 0.4, label: 'Pebble' },
 };
+
+/** Build one prop from its variant seed. Returns { g, r }. */
+export function buildProp(type, seed) {
+  const made = CATALOG[type].make(mulberry32(seed >>> 0));
+  return made.isObject3D ? { g: made, r: 0 } : made;
+}
+
+// Painted GLBs get a light breeze; the shared materials are patched once.
+export function enableSway() {
+  for (const key of ['pine', 'cityTree']) propModels[key]?.traverse((o) => {
+    if (!o.isMesh || o.material.userData.sway) return;
+    o.material.userData.sway = true;
+    o.material.onBeforeCompile = (sh) => addSway(sh, 0.006);
+    o.material.customProgramCacheKey = () => 'tree-sway';
+  });
+}

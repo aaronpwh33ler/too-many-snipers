@@ -10,7 +10,7 @@ import { buildGun } from './soldier.js';
 // Character GLBs available in /assets — add ids here as Aaron delivers them.
 const CHARACTER_IDS = ['ghillie', 'arctic', 'cowboy', 'woodland', 'urban', 'overcast', 'desert', 'nighthawk', 'ironworks'];
 const charAssets = {}; // id -> { gltf, normScale }
-let loadPromise = null;
+const charLoads = {};
 
 // Per-character barrel pitch tweak for the menu idle pose (radians) — pivots the
 // rifle about the grip so its nose drops into the support hand. Tuned on overcast;
@@ -25,13 +25,12 @@ const GUN_MODEL_IDS = ['ghillie', 'woodland', 'desert', 'urban', 'overcast', 'ar
 const GUN_LENGTH = 1.25;   // meters, normalized
 const GUN_FLIP = Math.PI;  // orient templates muzzle-toward--Z (Meshy exports face +Z)
 const gunAssets = {};
-let gunsPromise = null;
+const gunLoads = {};
 
-export function preloadGuns() {
-  if (!gunsPromise) {
-    const loader = new GLTFLoader();
-    gunsPromise = Promise.all(GUN_MODEL_IDS.map((id) =>
-      loader.loadAsync(`./assets/guns/sniper_${id}.glb`).then((g) => {
+// Models are 1-5 MB each, so only what is on screen gets fetched.
+export function loadGun(id) {
+  if (!GUN_MODEL_IDS.includes(id)) id = 'ghillie';
+  return (gunLoads[id] ??= new GLTFLoader().loadAsync(`./assets/guns/sniper_${id}.glb`).then((g) => {
         g.scene.updateMatrixWorld(true);
         const box = new THREE.Box3().setFromObject(g.scene);
         const size = box.getSize(new THREE.Vector3());
@@ -55,10 +54,7 @@ export function preloadGuns() {
           }
         });
         gunAssets[id] = inner;
-      }).catch((e) => console.warn('[guns] failed to load', id, e))
-    ));
-  }
-  return gunsPromise;
+      }).catch((e) => { delete gunLoads[id]; console.warn('[guns] failed to load', id, e); }));
 }
 
 export function gunsReady() {
@@ -67,7 +63,7 @@ export function gunsReady() {
 
 // Normalized instance: centered origin, barrel toward -Z, muzzle anchor at the tip.
 export function buildRealGun(id) {
-  const tpl = gunAssets[id] || gunAssets.ghillie;
+  const tpl = gunAssets[id] || Object.values(gunAssets)[0];
   if (!tpl) return null;
   const group = new THREE.Group();
   group.add(tpl.clone(true));
@@ -78,11 +74,9 @@ export function buildRealGun(id) {
   return { group, muzzle };
 }
 
-export function preloadRigged() {
-  if (!loadPromise) {
-    const loader = new GLTFLoader();
-    loadPromise = Promise.all(CHARACTER_IDS.map((id) =>
-      loader.loadAsync(`./assets/${id}.glb`).then((g) => {
+export function loadCharacter(id) {
+  if (!CHARACTER_IDS.includes(id)) id = 'ghillie';
+  return (charLoads[id] ??= new GLTFLoader().loadAsync(`./assets/${id}.glb`).then((g) => {
         // Normalize to ~1.8m tall regardless of export units. precise=true makes
         // Box3 apply bone transforms, which is where Mixamo hides its cm scale.
         g.scene.updateMatrixWorld(true);
@@ -101,12 +95,7 @@ export function preloadRigged() {
           }
         });
         charAssets[id] = { gltf: g, normScale: h > 0 ? RIG_HEIGHT / h : 1 };
-        console.log(`[rigged] ${id} loaded. height`, h.toFixed(2),
-          'clips:', g.animations.map((a) => a.name).join(', '));
-      }).catch((e) => console.warn(`[rigged] failed to load ${id}.glb`, e))
-    ));
-  }
-  return loadPromise;
+      }).catch((e) => { delete charLoads[id]; console.warn(`[rigged] failed to load ${id}.glb`, e); }));
 }
 
 export function riggedReady() {

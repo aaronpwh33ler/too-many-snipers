@@ -5,8 +5,9 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
-<meta name="theme-color" content="#10141c">
+<meta name="theme-color" content="#14150f">
 <title>Too Many Snipers — Map Editor</title>
+<link href="https://fonts.googleapis.com/css2?family=Oswald:wght@400;500;600&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="style.css">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🎯</text></svg>">
 <script type="importmap">
@@ -123,12 +124,15 @@
     </label>
     <p class="hint">Base terrain comes from biome + seed; the ⛰️ Terrain tool
     sculpts on top of it and saves with the map. Changing shape or size resets
-    sculpting (props stay and re-snap). Heads-up: dug-out hollows can hide
-    players — run 🔎 after sculpting.</p>
+    sculpting (props stay and re-snap). Hollows can hide players, so run 🔎
+    after sculpting.</p>
   </section>
 
   <section>
-    <h3>Fairness tools</h3>
+    <h3>Layout tools</h3>
+    <div class="row">
+      <button id="menu-dress" class="wide-btn">🌲 Fill with a generated layout</button>
+    </div>
     <div class="row">
       <button id="menu-mirror-ab" class="wide-btn">Mirror RED → BLUE</button>
     </div>

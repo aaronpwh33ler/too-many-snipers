@@ -7,9 +7,10 @@
 
 import * as THREE from 'three';
 import { OrbitControls } from '../vendor/OrbitControls.js';
-import { buildWorld, MAP_LIST, LEVEL_FORMAT } from '../../js/world.js';
-import { CATALOG, preloadPropModels } from '../../js/props-catalog.js';
+import { buildWorld, MAP_LIST, LEVEL_FORMAT, GEN } from '../../js/world.js';
+import { CATALOG, buildProp, preloadPropModels } from '../../js/props-catalog.js';
 import { preloadTerrainTextures } from '../../js/terrain-textures.js';
+import { LOW, compact } from '../../js/scenery.js';
 
 // Real prop models + ground textures must be in before any CATALOG.make() or
 // buildWorld() call so the editor previews exactly what the game will build.
@@ -26,10 +27,11 @@ const STAND_HEAD = 1.62;       // standing head height: the most-visible pose
 
 const viewport = document.getElementById('viewport');
 const renderer = new THREE.WebGLRenderer({ antialias: true });
-renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, LOW ? 1.5 : 2));
 renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
 viewport.appendChild(renderer.domElement);
 
 const scene = new THREE.Scene();
@@ -42,18 +44,6 @@ controls.dampingFactor = 0.12;
 controls.maxPolarAngle = 1.45;
 controls.minDistance = 15;
 controls.maxDistance = 900;
-
-scene.add(new THREE.HemisphereLight(0xdff0ff, 0x46543e, 0.95));
-const sun = new THREE.DirectionalLight(0xfff1d6, 1.7);
-sun.position.set(160, 260, 120);
-sun.castShadow = true;
-sun.shadow.mapSize.set(2048, 2048);
-sun.shadow.bias = -0.0005;
-sun.shadow.normalBias = 0.6;
-Object.assign(sun.shadow.camera, { left: -180, right: 180, top: 230, bottom: -230, near: 10, far: 900 });
-sun.shadow.camera.updateProjectionMatrix();
-scene.add(sun);
-scene.add(sun.target);
 
 const propsGroup = new THREE.Group();     // authored props (parallel to level.props)
 const spawnsGroup = new THREE.Group();    // spawn flag markers
@@ -96,6 +86,7 @@ function defaultLevel(tplKey = 'valley') {
     version: 1,
     id: uid(),
     name: tpl.name,
+    gen: GEN, // landform version; maps saved before it keep their original ground
     mapId: 'canyon',
     seed: (Math.random() * 1e9) | 0,
     arena: { ...tpl.arena },
@@ -138,26 +129,26 @@ function disposeGroupDeep(g) {
 function rebuildTerrain() {
   if (world) {
     scene.remove(world.group);
-    disposeGroupDeep(world.group);
-    world.terrain.material.dispose();
+    world.dispose();
   }
   // Props list stays empty — the editor manages prop meshes itself — but
   // arena geometry and sculpted offsets come from the level so the terrain
   // is exactly what the game will build.
   world = buildWorld((level.seed | 0), level.mapId, {
     props: [],
+    gen: level.gen,
     arena: level.arena,
     heightOffsets: level.heightOffsets,
   });
   scene.add(world.group);
-  scene.background = new THREE.Color(world.sky);
-  scene.fog = new THREE.Fog(world.sky, 380, world.fogFar + 400);
+  scene.fog = world.fog;
+  scene.fog.near += 330; scene.fog.far += 900; // the editor camera sits far back
+  renderer.toneMappingExposure = world.bio.exposure;
 
   for (const mesh of propsGroup.children) {
     const p = mesh.userData.prop;
     const c = clampToPlayArea(p.x, p.z);
     p.x = r2(c.x); p.z = r2(c.z);
-    mesh.position.set(p.x, world.getHeight(p.x, p.z), p.z);
   }
   for (const flag of spawnsGroup.children) {
     const sp = flag.userData.spawn;
@@ -214,23 +205,18 @@ function buildZonesOverlay() {
 // ------------------------------------------------------------------ props --
 
 function buildPropMesh(p) {
-  const entry = CATALOG[p.type];
-  if (!entry) return null;
-  const made = entry.make(mulberry32((p.v ?? 0) >>> 0));
-  const g = made.g;
+  if (!CATALOG[p.type]) return null;
+  const made = buildProp(p.type, p.v ?? 0);
+  const g = compact(made.g);
   g.userData.prop = p;
   g.userData.blockRaw = made.r || 0;
-  const scale = p.scale > 0 ? p.scale : 1;
-  if (scale !== 1) g.scale.setScalar(scale);
-  g.rotation.y = p.rot || 0;
-  g.position.set(p.x, world.getHeight(p.x, p.z), p.z);
+  world.seat(g, p.type, p.x, p.z, p.rot || 0, p.scale > 0 ? p.scale : 1);
   g.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
   return g;
 }
 
 function rebuildAllProps() {
   deselect();
-  disposeGroupDeep(propsGroup); // geometries are per-instance; materials shared
   propsGroup.clear();
   for (const p of level.props) {
     const mesh = buildPropMesh(p);
@@ -242,43 +228,21 @@ function rebuildAllProps() {
 // Rebuild just one prop's mesh (after reroll/scale) keeping list order.
 function refreshPropMesh(mesh) {
   const p = mesh.userData.prop;
-  disposeGroupDeep(mesh);
   propsGroup.remove(mesh);
   const fresh = buildPropMesh(p);
   propsGroup.add(fresh);
   return fresh;
 }
 
-// Re-register every prop with the game world's collision/sightline arrays so
-// world.losClear / exposureCount see exactly what a match would.
-const _box = new THREE.Box3();
+// Hand every prop to the game world, which levels the ground under buildings,
+// reseats everything, and rebuilds the collision a match would use.
+let sceneryTimer = null;
 function syncColliders() {
-  world.colliders.length = 0;
-  world.colliders.push(world.terrain);
-  world.propColliders.length = 0;
-  world.circles.length = 0;
-  propsGroup.updateMatrixWorld(true);
-  for (const mesh of propsGroup.children) {
-    const p = mesh.userData.prop;
-    const entry = CATALOG[p.type];
-    if (!entry || entry.decor) continue;
-    mesh.traverse((o) => {
-      if (o.isMesh) {
-        o.userData.penetrable = !!entry.penetrable;
-        world.colliders.push(o);
-        world.propColliders.push(o);
-      }
-    });
-    const radius = entry.block(mesh.userData.blockRaw) * (p.scale > 0 ? p.scale : 1);
-    if (radius > 0) {
-      let top = -Infinity;
-      if (!entry.penetrable) {
-        _box.setFromObject(mesh);
-        top = _box.max.y;
-      }
-      world.circles.push({ x: p.x, z: p.z, r: radius, top });
-    }
-  }
+  world.setProps(propsGroup.children.map((mesh) => ({ data: mesh.userData.prop, mesh, r: mesh.userData.blockRaw })));
+  for (const flag of spawnsGroup.children) flag.position.y = world.getHeight(flag.position.x, flag.position.z);
+  selectionBox?.update();
+  clearTimeout(sceneryTimer); // regrow grass and water once edits settle
+  sceneryTimer = setTimeout(() => world.refreshScenery(), 500);
   clearExposureMarkers(); // stale after any change
 }
 
@@ -389,10 +353,10 @@ function runExposureCheck() {
     btn.disabled = false;
     const nBad = bad['-1'] + bad['1'];
     if (nBad === 0) {
-      toast('✅ Every spot in both hide zones is findable. Ship it.');
+      toast('Every spot in both hide zones can be seen. Good to play.');
     } else {
-      toast(`⚠️ Un-findable pockets — RED: ${bad['-1']}, BLUE: ${bad['1']}. ` +
-        'Red columns mark spots the enemy can never see (the game blocks lock-ins there).', true, 6500);
+      toast(`Spots nobody can see. Red side: ${bad['-1']}, blue side: ${bad['1']}. ` +
+        'Red columns mark them; nobody can lock in there.', true, 6500);
     }
   }
   setTimeout(chunk, 0);
@@ -567,13 +531,7 @@ function applyBrush(pt) {
 }
 
 function endStroke() {
-  for (const mesh of propsGroup.children) {
-    mesh.position.y = world.getHeight(mesh.position.x, mesh.position.z);
-  }
-  for (const flag of spawnsGroup.children) {
-    flag.position.y = world.getHeight(flag.position.x, flag.position.z);
-  }
-  syncColliders(); // standable prop tops moved with the ground
+  syncColliders(); // everything standing on the ground moved with it
   markDirty();
 }
 
@@ -719,7 +677,8 @@ canvas.addEventListener('pointermove', (e) => {
   if (!pt) return;
   if (dragTarget.userData.prop) {
     const c = clampToPlayArea(pt.x, pt.z);
-    dragTarget.position.set(c.x, world.getHeight(c.x, c.z), c.z);
+    const p = dragTarget.userData.prop;
+    world.seat(dragTarget, p.type, c.x, c.z, p.rot || 0, p.scale || 1);
   } else if (dragTarget.userData.spawnSide) {
     const c = clampSpawn(dragTarget.userData.spawnSide, pt.x, pt.z);
     dragTarget.position.set(c.x, world.getHeight(c.x, c.z), c.z);
@@ -860,11 +819,10 @@ for (const id of ['sel-rot', 'sel-scale']) {
     if (!p) return;
     if (id === 'sel-rot') {
       p.rot = r3(+el.value * Math.PI / 180);
-      selected.rotation.y = p.rot;
     } else {
       p.scale = +el.value / 100;
-      selected.scale.setScalar(p.scale);
     }
+    world.seat(selected, p.type, p.x, p.z, p.rot || 0, p.scale || 1);
     selectionBox?.update();
     markDirty();
   });
@@ -901,7 +859,6 @@ document.getElementById('sel-del').addEventListener('click', () => {
   if (!p) return;
   snapshot();
   level.props.splice(level.props.indexOf(p), 1);
-  disposeGroupDeep(selected);
   propsGroup.remove(selected);
   deselect();
   syncColliders();
@@ -1011,6 +968,18 @@ document.getElementById('set-base').addEventListener('change', applyArena);
 document.getElementById('set-scale').addEventListener('change', applyArena);
 document.getElementById('set-scale').addEventListener('input', (e) => {
   document.getElementById('set-scale-val').textContent = e.target.value;
+});
+
+// Fill the map with a full generated layout, as a starting point to edit.
+document.getElementById('menu-dress').addEventListener('click', () => {
+  if (level.props.length && !confirm('Replace the props on this map with a generated layout? You can undo this.')) return;
+  snapshot();
+  propsGroup.clear(); syncColliders(); // generate against bare ground
+  level.props = world.dress({ rand: mulberry32(newVariantSeed()), density: LOW ? 0.45 : 0.85 });
+  rebuildAllProps();
+  markDirty();
+  closeMenu();
+  toast(`Placed ${level.props.length} props. Tap any of them to move or delete it.`);
 });
 
 function mirrorSide(fromKey) {
@@ -1199,7 +1168,9 @@ document.addEventListener('visibilitychange', () => {
 }
 setTool('orbit');
 
+const clock = new THREE.Clock();
 renderer.setAnimationLoop(() => {
   controls.update();
+  world.update(Math.min(clock.getDelta(), 0.05), camera);
   renderer.render(scene, camera);
 });

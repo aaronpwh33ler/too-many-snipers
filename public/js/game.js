@@ -4,7 +4,8 @@
 import * as THREE from 'three';
 import { buildWorld } from './world.js';
 import { buildSoldier, buildGun, POSE_HEIGHTS, GUNS, CHAR_COLORS, charById } from './soldier.js';
-import { riggedReady, buildRigged, gunsReady, buildRealGun } from './rigged.js';
+import { riggedReady, buildRigged, gunsReady, buildRealGun, loadCharacter, loadGun } from './rigged.js';
+import { Hud, isTouch, bindTouch, touchPhase } from './hud.js';
 import { Bot } from './bot.js';
 import * as sfx from './audio.js';
 
@@ -21,7 +22,7 @@ const BREATH_RECOVER = 5;                // seconds to refill
 const MIN_EXPOSURE = 2; // sample-eyes that must be able to see you before you can lock in
 
 const POSE_LIST = ['stand', 'crouch', 'prone'];
-const POSE_LABEL = { stand: 'STANDING', crouch: 'CROUCHING', prone: 'PRONE' };
+const POSE_LABEL = { stand: 'Standing', crouch: 'Crouching', prone: 'Prone' };
 const POSE_SPEED = { stand: 1, crouch: 0.6, prone: 0.35 }; // live movement multipliers
 
 const $ = (id) => document.getElementById(id);
@@ -37,7 +38,7 @@ export class Game {
     // --- Renderer / scene ---
     this.renderer = new THREE.WebGLRenderer({ antialias: true });
     this.renderer.setSize(window.innerWidth, window.innerHeight);
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, isTouch ? 1.5 : 2));
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     document.body.appendChild(this.renderer.domElement);
@@ -47,25 +48,10 @@ export class Game {
     this.camera = new THREE.PerspectiveCamera(BASE_FOV, window.innerWidth / window.innerHeight, 0.1, 1600);
     this.camera.rotation.order = 'YXZ';
 
-    // Golden-hour lighting: warm low sun with real shadows, warm ground bounce.
-    this.scene.add(new THREE.HemisphereLight(0xcfe0ff, 0x8a6f4e, 0.95));
-    const sun = new THREE.DirectionalLight(0xffdfae, 2.4);
-    sun.position.set(240, 190, 150);
-    sun.castShadow = true;
-    sun.shadow.mapSize.set(2048, 2048);
-    sun.shadow.camera.left = -280;
-    sun.shadow.camera.right = 280;
-    sun.shadow.camera.top = 280;
-    sun.shadow.camera.bottom = -280;
-    sun.shadow.camera.near = 50;
-    sun.shadow.camera.far = 900;
-    sun.shadow.bias = -0.0004;
-    sun.shadow.normalBias = 0.6;
-    this.scene.add(sun);
-
     this.world = buildWorld(opts.seed, opts.map, opts.level || null);
-    this.scene.background = new THREE.Color(this.world.sky);
-    this.scene.fog = new THREE.Fog(this.world.sky, 260, this.world.fogFar);
+    this.scene.fog = this.world.fog;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = this.world.bio.exposure;
     this.scene.add(this.world.group);
     this.buildTeamMarkers();
     this.scene.updateMatrixWorld(true);
@@ -162,8 +148,10 @@ export class Game {
     }
 
     this.bindInput();
-    $('foeName').textContent = opts.mode === 'bot' ? 'BOT' : 'FRIEND';
-    $('hud').classList.remove('hidden');
+    this.hud = new Hud({ scoreToWin: this.scoreToWin, foe: opts.mode === 'bot' ? 'Bot' : 'Friend', rifle: GUNS.find((g) => g.id === this.myGun)?.name || 'Rifle' });
+    this.stats = { shots: 0, hits: 0 };
+    this.stick = null; // analog movement from the touch stick
+    if (isTouch) bindTouch(this, this.renderer.domElement);
 
     this.clock = new THREE.Clock();
     this.animate = this.animate.bind(this);
@@ -174,61 +162,41 @@ export class Game {
   }
 
   // ---------------- Storm boundary (hide phase only) ----------------
-  // A Fortnite-storm-style translucent glowing wall enclosing your hide zone —
-  // the elevated back plateau. It pulses gently and drops when the round begins.
+  // A thin energy fence around your hide zone. It hugs the ground, stays faint
+  // from afar so it never spoils the view, and flares up where you get close.
   buildTeamMarkers() {
-    this.teamGroup = new THREE.Group();
-    this.stormMats = [];
-
-    const m = this.world.map;
-    const lo = this.sideSign * m.hideMinX;
-    const hi = this.sideSign * m.hideMaxX;
-    const cx = (lo + hi) / 2;
-    const spanX = Math.abs(hi - lo);
-    const spanZ = m.hideDepth * 2;
-    const H = 130, CY = 38; // tall enough to crest the canyon wall
-
-    // Energy-field texture: translucent purple with brighter vertical streaks.
-    const c = document.createElement('canvas');
-    c.width = 64; c.height = 64;
-    const ctx = c.getContext('2d');
-    const vgrad = ctx.createLinearGradient(0, 0, 0, 64);
-    vgrad.addColorStop(0, 'rgba(150,110,255,0.55)');
-    vgrad.addColorStop(0.5, 'rgba(120,85,235,0.30)');
-    vgrad.addColorStop(1, 'rgba(150,110,255,0.55)');
-    ctx.fillStyle = vgrad; ctx.fillRect(0, 0, 64, 64);
-    ctx.fillStyle = 'rgba(215,195,255,0.85)';
-    ctx.fillRect(0, 0, 3, 64);
-    ctx.fillStyle = 'rgba(190,165,255,0.4)';
-    ctx.fillRect(30, 0, 2, 64);
-
-    const stormMat = (repeatX) => {
-      const tex = new THREE.CanvasTexture(c);
-      tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
-      tex.repeat.set(repeatX, 1);
-      const m = new THREE.MeshBasicMaterial({
-        map: tex, transparent: true, opacity: 0.75,
-        side: THREE.DoubleSide, depthWrite: false,
-      });
-      this.stormMats.push(m);
-      return m;
-    };
-
-    // Walls facing the enemy (front) and the map edge (back).
-    for (const x of [lo, hi]) {
-      const geo = new THREE.PlaneGeometry(spanZ, H);
-      geo.rotateY(Math.PI / 2);
-      const wall = new THREE.Mesh(geo, stormMat(Math.round(spanZ / 14)));
-      wall.position.set(x, CY, 0);
-      this.teamGroup.add(wall);
+    const m = this.world.map, P = [], T = [], I = [];
+    const lo = this.sideSign * m.hideMinX, hi = this.sideSign * m.hideMaxX, d = m.hideDepth;
+    const ring = [[lo, -d], [lo, d], [hi, d], [hi, -d], [lo, -d]];
+    for (let k = 0; k < 4; k++) {
+      const [x0, z0] = ring[k], [x1, z1] = ring[k + 1], len = Math.hypot(x1 - x0, z1 - z0), n = Math.ceil(len / 2);
+      for (let i = 0; i <= n; i++) {
+        const x = x0 + (x1 - x0) * i / n, z = z0 + (z1 - z0) * i / n, y = this.world.getHeight(x, z) - 0.6, o = P.length / 3;
+        P.push(x, y, z, x, y + 9, z); T.push(i / n * len, 0, i / n * len, 9);
+        if (i < n) I.push(o, o + 2, o + 1, o + 1, o + 2, o + 3);
+      }
     }
-    // Side walls.
-    for (const z of [-m.hideDepth, m.hideDepth]) {
-      const wall = new THREE.Mesh(new THREE.PlaneGeometry(spanX, H), stormMat(Math.round(spanX / 14)));
-      wall.position.set(cx, CY, z);
-      this.teamGroup.add(wall);
-    }
-
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(P, 3));
+    geo.setAttribute('uv', new THREE.Float32BufferAttribute(T, 2));
+    geo.setIndex(I);
+    this.stormMat = new THREE.ShaderMaterial({
+      transparent: true, side: THREE.DoubleSide, depthWrite: false, blending: THREE.AdditiveBlending,
+      uniforms: { uT: { value: 0 }, uMe: { value: new THREE.Vector3() } },
+      vertexShader: 'varying vec2 vU; varying vec3 vW; void main(){ vU = uv; vW = position; gl_Position = projectionMatrix * viewMatrix * vec4(position, 1.0); }',
+      fragmentShader: `varying vec2 vU; varying vec3 vW; uniform float uT; uniform vec3 uMe;
+        void main(){
+          float h = vU.y / 9.0, near = 1.0 - smoothstep(2.0, 15.0, distance(vW, uMe));
+          vec2 g = abs(fract(vec2(vU.x + floor(vU.y / 1.2) * 0.6, vU.y) / 1.2) - 0.5);
+          float cell = smoothstep(0.44, 0.5, max(g.x, g.y));
+          float base = exp(-h * 16.0) * 0.8 + exp(-h * 3.2) * 0.13;
+          float sweep = smoothstep(0.93, 1.0, sin(vU.y * 0.9 - uT * 2.2)) * 0.22;
+          float a = base + near * (1.0 - h) * (0.12 + cell * 0.32 + sweep);
+          gl_FragColor = vec4(mix(vec3(0.95, 0.6, 0.2), vec3(1.0, 0.82, 0.5), cell), a);
+        }`,
+    });
+    this.teamGroup = new THREE.Mesh(geo, this.stormMat);
+    this.teamGroup.renderOrder = 6;
     this.scene.add(this.teamGroup);
   }
 
@@ -280,7 +248,7 @@ export class Game {
       if (e.code === 'Space') e.preventDefault();
       if (e.code === 'KeyE' && this.phase === 'hide' && !this.me.locked) this.tryLock(false);
       if (e.code === 'KeyQ' && this.phase === 'hide' && !this.me.locked && !this.poseMenuOpen) this.openPoseMenu();
-      if (e.code === 'KeyV') this.thirdPerson = !this.thirdPerson;
+      if (e.code === 'KeyV' && this.phase === 'hide') this.thirdPerson = !this.thirdPerson; // no peeking around cover mid-hunt
     };
     this.onKeyUp = (e) => {
       this.keys[e.code] = false;
@@ -293,9 +261,7 @@ export class Game {
         this.updatePoseWheel(e.movementX, e.movementY);
         return;
       }
-      const sens = 0.0022 * (this.fovCurrent / BASE_FOV);
-      this.me.yaw -= e.movementX * sens;
-      this.me.pitch = THREE.MathUtils.clamp(this.me.pitch - e.movementY * sens, -1.45, 1.45);
+      this.look(e.movementX, e.movementY);
     };
     this.onMouseDown = (e) => {
       if (document.pointerLockElement !== this.renderer.domElement) return;
@@ -307,11 +273,7 @@ export class Game {
     this.onWheel = (e) => {
       if (!this.playerScoped || (this.phase !== 'snipe' && this.phase !== 'roundEnd')) return;
       e.preventDefault();
-      const next = THREE.MathUtils.clamp(this.zoomIdx + (e.deltaY < 0 ? 1 : -1), 0, ZOOM_FOVS.length - 1);
-      if (next !== this.zoomIdx) {
-        this.zoomIdx = next;
-        $('zoomLabel').textContent = ZOOM_LABELS[next];
-      }
+      this.zoomIdx = THREE.MathUtils.clamp(this.zoomIdx + (e.deltaY < 0 ? 1 : -1), 0, ZOOM_FOVS.length - 1);
     };
     this.onResize = () => {
       this.camera.aspect = window.innerWidth / window.innerHeight;
@@ -319,14 +281,10 @@ export class Game {
       this.renderer.setSize(window.innerWidth, window.innerHeight);
     };
     this.onLockChange = () => {
+      if (isTouch || this.destroyed) return;
       const locked = document.pointerLockElement === this.renderer.domElement;
-      if (!locked && this.phase !== 'matchEnd' && !this.destroyed) {
-        $('resume').classList.remove('hidden');
-        if (this.opts.mode === 'bot') this.paused = true;
-      } else {
-        $('resume').classList.add('hidden');
-        this.paused = false;
-      }
+      if (!locked) { this.keys = {}; this.scopeHeld = false; } // key-ups are lost while unfocused
+      this.setPaused(!locked && this.phase !== 'matchEnd');
     };
     document.addEventListener('keydown', this.onKeyDown);
     document.addEventListener('keyup', this.onKeyUp);
@@ -336,12 +294,38 @@ export class Game {
     document.addEventListener('contextmenu', this.onContext);
     document.addEventListener('wheel', this.onWheel, { passive: false });
     document.addEventListener('pointerlockchange', this.onLockChange);
+    document.addEventListener('pointerlockerror', this.onLockChange);
     window.addEventListener('resize', this.onResize);
     $('btnResume').onclick = () => this.requestLock();
   }
 
   requestLock() {
-    this.renderer.domElement.requestPointerLock();
+    if (isTouch) { this.setPaused(false); return; }
+    // Rejects if the browser wants a fresh click first; the pause card asks for one.
+    this.renderer.domElement.requestPointerLock()?.catch?.(() => this.onLockChange());
+  }
+
+  setPaused(on) {
+    $('resume').classList.toggle('hidden', !on);
+    $('pauseNote').textContent = this.net ? 'The match keeps running while you are here.' : 'The bot is waiting.';
+    this.paused = on && !this.net;
+  }
+
+  look(dx, dy) {
+    const sens = 0.0022 * (this.fovCurrent / BASE_FOV);
+    this.me.yaw -= dx * sens;
+    this.me.pitch = THREE.MathUtils.clamp(this.me.pitch - dy * sens, -1.45, 1.45);
+  }
+
+  touchAct(act, down, el) {
+    if (act === 'jump') this.keys.Space = down;
+    else if (act === 'breath') this.keys.ShiftLeft = down;
+    else if (!down) return;
+    else if (act === 'lock') this.tryLock(false);
+    else if (act === 'pose' && !this.me.locked) this.myPose = POSE_LIST[(POSE_LIST.indexOf(this.myPose) + 1) % 3];
+    else if (act === 'fire' && this.phase === 'snipe') this.fire();
+    else if (act === 'zoom') this.zoomIdx = (this.zoomIdx + 1) % ZOOM_FOVS.length;
+    else if (act === 'scope') { this.scopeHeld = !this.scopeHeld; el.classList.toggle('on', this.scopeHeld); }
   }
 
   // ---------------- Pose wheel (hold Q) ----------------
@@ -414,7 +398,9 @@ export class Game {
     this.enemy.locked = false;
     this.enemy.group.visible = false;
 
-    const spawn = this.world.randomPointOnSide(this.sideSign);
+    // Start somewhere with a view, not nose-first against a wall.
+    let spawn = this.world.spawnPointOnSide(this.sideSign);
+    for (let i = 0; i < 8 && this.world.exposureCount(spawn, -this.sideSign, 1.6) < 9; i++) spawn = this.world.spawnPointOnSide(this.sideSign);
     this.me.feet.copy(spawn);
     this.me.yaw = Math.atan2(this.sideSign, 0); // face the enemy half
     this.me.pitch = 0;
@@ -427,10 +413,7 @@ export class Game {
     }
 
     this.teamGroup.visible = true;
-    $('enemyDir').classList.remove('hidden');
-
-    $('roundLabel').textContent = `Round ${this.round}`;
-    this.banner(`ROUND ${this.round}`, 'Hide anywhere inside the storm wall — high ground is yours', 2.6);
+    this.banner(`Round ${this.round}`, 'Find a spot with a view of the far side', 2.6);
     this.updateScoreHUD();
   }
 
@@ -439,7 +422,7 @@ export class Game {
     if (this.poseMenuOpen) this.closePoseMenu(true);
     this.playerExposure = this.world.exposureCount(this.me.feet, -this.sideSign, POSE_HEIGHTS[this.myPose].head);
     if (!forced && this.playerExposure < MIN_EXPOSURE) {
-      this.banner('TOO HIDDEN', 'The enemy could never find you here — find a spot with a sliver of exposure', 2.2);
+      this.banner('Too hidden', 'Nobody could ever find you here. Show a sliver.', 2.2, 'bad');
       return;
     }
     this.me.locked = true;
@@ -447,7 +430,7 @@ export class Game {
     sfx.lockIn();
     if (this.net) this.net.send({ t: 'lock', x: this.me.feet.x, z: this.me.feet.z, pose: this.myPose });
     if (this.bot) this.botLockT = Math.min(this.botLockT, 1.5);
-    this.banner('LOCKED IN', this.me.forcedExposed ? 'Bad cover — you will glint twice as often' : 'Waiting for the enemy…', 2.2);
+    this.banner('Locked in', this.me.forcedExposed ? 'Illegal cover: your scope will glint twice as often' : 'Waiting for the enemy', 2.2);
   }
 
   // Rebuild the enemy model from its current pose/color/gun.
@@ -527,16 +510,18 @@ export class Game {
 
   startSnipe() {
     this.phase = 'snipe';
+    this.thirdPerson = false;
     this.phaseT = SNIPE_TIME;
     this.teamGroup.visible = false; // the storm drops — the game begins
-    $('enemyDir').classList.add('hidden');
+    this.world.sun.shadow.needsUpdate = true;
+    this.scopeHeld = false;
     if (this.bot) this.setEnemyPose(this.bot.pose);
     this.enemy.group.visible = true;
     this.enemy.group.position.copy(this.enemy.pos);
     this.enemy.group.updateMatrixWorld(true);
     this.glintTimer = 4 + Math.random() * 6;
     sfx.beep(true);
-    this.banner('FIGHT', 'Find them before they find you', 2.2);
+    this.banner('Hunt', 'Find them before they find you', 2.2);
   }
 
   endRound(iWon) {
@@ -544,7 +529,7 @@ export class Game {
     this.phase = 'roundEnd';
     this.phaseT = ROUND_END_TIME;
     if (iWon === 'draw') {
-      this.banner('STALEMATE', 'Nobody took the shot — no score', 3);
+      this.banner('Stalemate', 'Nobody landed a shot', 3);
       this.updateScoreHUD();
       return;
     }
@@ -552,17 +537,12 @@ export class Game {
       this.score.me++;
       sfx.hitDing();
       if (this.enemy.rig) this.enemy.rig.die();
-      this.banner('TARGET ELIMINATED', 'Nice shot', 3);
+      this.banner('Target down', `${Math.round(this.camera.position.distanceTo(this.enemy.pos))} metres`, 3, 'good');
     } else {
       this.score.foe++;
       if (this.myRig) this.myRig.die();
-      $('damageFlash').style.transition = 'none';
-      $('damageFlash').style.opacity = 0.75;
-      requestAnimationFrame(() => {
-        $('damageFlash').style.transition = 'opacity 1.2s';
-        $('damageFlash').style.opacity = 0;
-      });
-      this.banner('YOU GOT SNIPED', 'They saw you first', 3);
+      this.hud.hurt();
+      this.banner('You got sniped', 'They saw you first', 3, 'bad');
     }
     // Reveal where the loser was hiding.
     const loserPos = iWon
@@ -576,16 +556,18 @@ export class Game {
     this.phase = 'matchEnd';
     const won = this.score.me > this.score.foe;
     $('matchResult').textContent = won ? 'Victory' : 'Defeat';
-    $('matchResult').style.color = won ? 'var(--ok)' : 'var(--danger)';
-    $('matchScore').textContent = `${this.score.me} — ${this.score.foe}`;
+    $('matchEnd').firstElementChild.className = 'card ' + (won ? 'win' : 'lose');
+    $('matchScore').textContent = `${this.score.me} to ${this.score.foe}`;
+    const { shots, hits } = this.stats;
+    $('matchStats').textContent = shots ? `${hits} of ${shots} shots on target` : 'You never fired a shot';
     $('rematchStatus').textContent = '';
     $('matchEnd').classList.remove('hidden');
-    document.exitPointerLock();
+    document.exitPointerLock?.();
     $('btnRematch').onclick = () => {
       this.rematchMe = true;
       if (this.net) {
         this.net.send({ t: 'rematch' });
-        $('rematchStatus').textContent = this.rematchFoe ? '' : 'Waiting for your friend…';
+        $('rematchStatus').textContent = this.rematchFoe ? '' : 'Waiting for your friend';
         if (this.rematchFoe) this.doRematch();
       } else {
         this.doRematch();
@@ -597,6 +579,7 @@ export class Game {
     this.rematchMe = false;
     this.rematchFoe = false;
     this.score.me = 0; this.score.foe = 0;
+    this.stats = { shots: 0, hits: 0 };
     this.round = 0;
     $('matchEnd').classList.add('hidden');
     this.startRound();
@@ -622,13 +605,11 @@ export class Game {
 
     this.raycaster.set(this.camera.position, dir);
     this.raycaster.far = 1500;
-    const targets = this.enemy.group.visible
-      ? [this.enemy.group, ...this.world.colliders]
-      : this.world.colliders;
-    const hits = this.raycaster.intersectObjects(targets, true);
-    // Bullets punch straight through trees — concealment, not cover.
-    const first = hits.find((h) => !h.object.userData.penetrable);
-    const hitEnemy = !!(first && first.object.userData.soldierRoot === this.enemy.group);
+    // Bullets punch straight through trees: concealment, not cover.
+    let first = this.world.trace(this.camera.position, dir, 1500);
+    const body = this.enemy.group.visible ? this.traceEnemy() : null;
+    const hitEnemy = !!body && (!first || body.distance < first.distance);
+    if (hitEnemy) first = body;
 
     const end = first ? first.point : this.camera.position.clone().addScaledVector(dir, 900);
     const muzzlePos = this.camera.position.clone()
@@ -641,7 +622,16 @@ export class Game {
       this.net.send({ t: 'fire', hit: hitEnemy, dx: dir.x, dy: dir.y, dz: dir.z });
     }
     if (this.bot) this.bot.onPlayerShot(!hitEnemy);
-    if (hitEnemy) this.endRound(true);
+    this.stats.shots++;
+    if (hitEnemy) { this.stats.hits++; this.hud.hit(); this.endRound(true); }
+  }
+
+  // Skinned meshes cache their bounds from whatever pose they were first
+  // tested in; refresh them or shots at a player who went prone can miss.
+  traceEnemy() {
+    this.enemy.group.updateMatrixWorld(true);
+    this.enemy.group.traverse((o) => { if (o.isSkinnedMesh) { o.computeBoundingBox(); o.computeBoundingSphere(); } });
+    return this.raycaster.intersectObject(this.enemy.group, true)[0] || null;
   }
 
   // The enemy (bot or friend) fired. Render their tracer/flash; die if it hit.
@@ -704,7 +694,7 @@ export class Game {
       case 'loadout':
         this.enemy.gun = d.gun || this.enemy.gun;
         this.enemy.color = d.color || this.enemy.color;
-        this.rebuildEnemy();
+        Promise.all([loadCharacter(this.enemy.color), loadGun(this.enemy.gun)]).then(() => { if (!this.destroyed) this.rebuildEnemy(); });
         break;
       case 'rematch':
         this.rematchFoe = true;
@@ -731,9 +721,22 @@ export class Game {
   animate() {
     if (this.destroyed) return;
     requestAnimationFrame(this.animate);
-    const dt = Math.min(this.clock.getDelta(), 0.05);
+    const raw = this.clock.getDelta(), dt = Math.min(raw, 0.05);
+    this.tuneResolution(raw);
     if (!this.paused) this.update(dt);
     this.render(dt);
+  }
+
+  // Trade sharpness for smoothness when the GPU can't keep up.
+  tuneResolution(raw) {
+    if (raw > 0.5) return; // tab switch or a one-off stall
+    this.slow = (this.slow ?? 1 / 60) * 0.98 + raw * 0.02;
+    this.sinceTune = (this.sinceTune || 0) + 1;
+    const pr = this.renderer.getPixelRatio();
+    if (this.sinceTune > 100 && this.slow > 1 / 36 && pr > 0.7) {
+      this.renderer.setPixelRatio(Math.max(0.7, pr * 0.82));
+      this.sinceTune = 0; this.slow = 1 / 60;
+    }
   }
 
   update(dt) {
@@ -750,12 +753,8 @@ export class Game {
         break;
     }
     if (this.teamGroup.visible) {
-      const t = performance.now() / 1000;
-      const o = 0.68 + Math.sin(t * 2.2) * 0.14;
-      for (const m of this.stormMats) {
-        m.opacity = o;
-        m.map.offset.x = t * 0.02; // slow drift, like the storm is alive
-      }
+      this.stormMat.uniforms.uT.value += dt;
+      this.stormMat.uniforms.uMe.value.copy(this.me.feet);
     }
     if (this.enemy.rig) this.enemy.rig.mixer.update(dt);
     if (this.myRig) {
@@ -777,10 +776,12 @@ export class Game {
 
       // WASD movement, clamped to this player's half. Crouching is slower;
       // prone is a crawl.
-      const fwd = (this.keys.KeyW || this.keys.ArrowUp ? 1 : 0) - (this.keys.KeyS || this.keys.ArrowDown ? 1 : 0);
-      const strafe = (this.keys.KeyD || this.keys.ArrowRight ? 1 : 0) - (this.keys.KeyA || this.keys.ArrowLeft ? 1 : 0);
+      const st = this.stick;
+      const fwd = st ? st.y : (this.keys.KeyW || this.keys.ArrowUp ? 1 : 0) - (this.keys.KeyS || this.keys.ArrowDown ? 1 : 0);
+      const strafe = st ? st.x : (this.keys.KeyD || this.keys.ArrowRight ? 1 : 0) - (this.keys.KeyA || this.keys.ArrowLeft ? 1 : 0);
       if (fwd || strafe) {
-        const speed = ((this.keys.ShiftLeft || this.keys.ShiftRight) ? 14 : 8) * POSE_SPEED[this.myPose];
+        const run = this.keys.ShiftLeft || this.keys.ShiftRight || (st && st.run);
+        const speed = (run ? 14 : 8) * POSE_SPEED[this.myPose] / Math.max(1, Math.hypot(fwd, strafe)); // no faster on diagonals
         const sin = Math.sin(this.me.yaw), cos = Math.cos(this.me.yaw);
         this.me.feet.x += (-sin * fwd + cos * strafe) * speed * dt;
         this.me.feet.z += (-cos * fwd - sin * strafe) * speed * dt;
@@ -938,8 +939,13 @@ export class Game {
       this.camera.fov = this.fovCurrent;
       this.camera.updateProjectionMatrix();
     }
-    $('scope').classList.toggle('hidden', !(this.playerScoped && this.fovCurrent < 20));
-    $('crosshair').classList.toggle('hidden', this.playerScoped || this.phase !== 'snipe');
+    const onGlass = this.playerScoped && this.fovCurrent < 20;
+    if (onGlass && (this.rangeT = (this.rangeT || 0) - dt) <= 0) { // rangefinder, 6 Hz
+      this.rangeT = 0.16;
+      this.range = this.world.trace(this.camera.position, this.camera.getWorldDirection(new THREE.Vector3()), 900)?.distance || 0;
+    }
+    this.hud.scope(onGlass, { zoom: ZOOM_LABELS[this.zoomIdx], range: this.range, breath: this.breath });
+    this.hud.set('crosshair', 'show', !this.playerScoped && this.phase === 'snipe');
 
     // Viewmodel slides from hip to aim-down-sight as the zoom comes in, then
     // ducks out of frame once the eye is on the glass.
@@ -980,81 +986,31 @@ export class Game {
       this.camera.rotation.set(this.me.pitch + swayPitch, this.me.yaw + swayYaw, 0);
     }
 
+    this.world.trample[0].copy(this.me.feet);
+    if (this.enemy.group.visible) this.world.trample[1].copy(this.enemy.pos); else this.world.trample[1].y = -999;
+    this.world.update(dt, this.camera);
     this.renderer.render(this.scene, this.camera);
   }
 
   // ---------------- HUD ----------------
-  banner(main, sub, seconds) {
-    $('banner').textContent = main;
-    $('subBanner').textContent = sub || '';
-    $('banner').style.opacity = 1;
-    $('subBanner').style.opacity = 1;
-    clearTimeout(this.bannerTO);
-    this.bannerTO = setTimeout(() => {
-      $('banner').style.opacity = 0;
-      $('subBanner').style.opacity = 0;
-    }, seconds * 1000);
-  }
-
-  updateScoreHUD() {
-    $('scoreMe').textContent = this.score.me;
-    $('scoreFoe').textContent = this.score.foe;
-  }
+  banner(main, sub, seconds, tone) { this.hud.banner(main, sub, seconds, tone); }
+  updateScoreHUD() { this.hud.score(this.score.me, this.score.foe); }
 
   updateHUD() {
-    const timer = $('timer'), phaseName = $('phaseName'), hint = $('hint');
-    const exposure = $('exposure'), boltBar = $('boltBar');
-
-    // HUD compass arrow toward the enemy zone (hide/countdown only).
-    if (this.phase === 'hide' || this.phase === 'countdown') {
-      const ex = -this.sideSign * (this.world.map.hideMinX + this.world.map.hideMaxX) / 2;
-      const bearing = Math.atan2(-(ex - this.me.feet.x), -(0 - this.me.feet.z));
-      const deg = -(bearing - this.me.yaw) * 180 / Math.PI;
-      $('enemyDirArrow').style.transform = `rotate(${deg.toFixed(1)}deg)`;
-    }
-
-    if (this.phase === 'hide') {
-      phaseName.textContent = 'HIDE';
-      timer.textContent = Math.max(0, Math.ceil(this.phaseT));
-      boltBar.classList.add('hidden');
-      if (this.me.locked) {
-        exposure.classList.add('hidden');
-        hint.innerHTML = 'Locked in. Waiting for the enemy…';
-      } else {
-        exposure.classList.remove('hidden');
-        const ok = this.playerExposure >= MIN_EXPOSURE;
-        exposure.textContent = ok
-          ? `FINDABLE ✓ (exposure ${this.playerExposure}) — ${POSE_LABEL[this.myPose]}`
-          : `TOO HIDDEN (${POSE_LABEL[this.myPose]}) — find a spot with a sliver of exposure`;
-        exposure.style.color = ok ? 'var(--ok)' : 'var(--danger)';
-        hint.innerHTML = '<b>WASD</b> move &nbsp;·&nbsp; <b>SPACE</b> jump &nbsp;·&nbsp; hold <b>Q</b> pose &nbsp;·&nbsp; <b>E</b> lock in';
-      }
-    } else if (this.phase === 'countdown') {
-      phaseName.textContent = 'GET READY';
-      timer.textContent = Math.max(1, Math.ceil(this.phaseT));
-      exposure.classList.add('hidden');
-      hint.innerHTML = 'You are frozen in place once the round starts';
-    } else if (this.phase === 'snipe') {
-      phaseName.textContent = 'SNIPE';
-      const t = Math.max(0, Math.ceil(this.phaseT));
-      timer.textContent = t <= 30 ? t : `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`;
-      exposure.classList.add('hidden');
-      boltBar.classList.toggle('hidden', this.boltTimer <= 0);
-      $('boltFill').style.width = `${(1 - this.boltTimer / BOLT_TIME) * 100}%`;
-      $('breathBar').classList.toggle('hidden', !this.playerScoped);
-      $('breathFill').style.width = `${this.breath * 100}%`;
-      hint.innerHTML = '<b>RIGHT-CLICK</b> scope &nbsp;·&nbsp; <b>SCROLL</b> zoom &nbsp;·&nbsp; <b>SHIFT</b> hold breath &nbsp;·&nbsp; <b>LEFT-CLICK</b> fire';
-    } else if (this.phase === 'roundEnd') {
-      phaseName.textContent = '';
-      timer.textContent = '';
-      boltBar.classList.add('hidden');
-      $('breathBar').classList.add('hidden');
-      hint.innerHTML = 'Next round soon…';
-    }
+    const p = this.phase, hiding = p === 'hide' && !this.me.locked;
+    const m = this.world.map, ex = -this.sideSign * (m.hideMinX + m.hideMaxX) / 2;
+    const bearing = Math.atan2(-(ex - this.me.feet.x), this.me.feet.z);
+    // The marker points at the enemy's half, never at the enemy.
+    this.hud.compass(this.me.yaw, p === 'hide' || p === 'countdown' ? (this.me.yaw - bearing) * 180 / Math.PI : null);
+    this.hud.phase({ hide: this.me.locked ? 'Waiting' : 'Hide', countdown: 'Get ready', snipe: 'Hunt' }[p] || 'Round over', this.phaseT, hiding ? 'hide' : p === 'snipe' ? 'snipe' : '');
+    this.hud.cover(hiding, this.playerExposure, MIN_EXPOSURE, POSE_LABEL[this.myPose]);
+    this.hud.rifle(p === 'snipe', 1 - this.boltTimer / BOLT_TIME);
+    const k = p + this.me.locked;
+    if (this.touchKey !== k) { this.touchKey = k; touchPhase(p, this.me.locked); }
   }
 
   peerLeft() {
-    this.banner('OPPONENT LEFT', 'Returning to menu…', 3);
+    this.banner('Opponent left', 'Returning to the menu', 3);
     setTimeout(() => location.reload(), 3000);
   }
 
@@ -1068,6 +1024,7 @@ export class Game {
     document.removeEventListener('contextmenu', this.onContext);
     document.removeEventListener('wheel', this.onWheel);
     document.removeEventListener('pointerlockchange', this.onLockChange);
+    document.removeEventListener('pointerlockerror', this.onLockChange);
     window.removeEventListener('resize', this.onResize);
     this.renderer.dispose();
     this.renderer.domElement.remove();

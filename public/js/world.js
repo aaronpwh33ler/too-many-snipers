@@ -1,631 +1,476 @@
-// Procedural battlefields, generated identically on both machines from a seed.
+// The battlefield: terrain, placed props, collision, and sightlines.
 //
-// Every map obeys the same core rules:
-//  - A low strip splits the map at x = 0; each side is ONE monotonic,
-//    concave-up slope facing the enemy — always downhill toward the middle,
-//    mathematically incapable of dips — so terrain can never hide a player.
-//    The only concealment is props.
-//  - The middle strip S-curves hard beyond the playable area and the outer
-//    mountains follow it, so the map never visibly ends.
-//  - Penetrable props (trees) block sightlines but not bullets.
+// buildWorld(seed, mapId)         stock map: landform and layout from the seed.
+// buildWorld(seed, mapId, level)  authored map: a tms-level-v1 file supplies the
+//                                 props, spawns, arena shape and sculpting.
+//
+// Both peers in a multiplayer match call this with the same arguments, so
+// everything that affects play must come from `rand`, never Math.random.
+// Purely visual dressing (grass, distant forest) uses its own PRNG streams.
 
 import * as THREE from 'three';
 import { mulberry32, makeNoise } from './rng.js';
-import {
-  CATALOG,
-  makePine, makeDeadTree, makeCityTree, makeRock, makeRuin, makeContainer,
-  makeWarehouse, makeSmokestack, makeTank, makeCrates, makePipes, makeBuilding,
-  makeCar, makePlatform, makeOrePile, makeTimberStack, makeShed, makeBarrel,
-  makeHay, makeSpool, makePallet, makeFence, makePlanter, makeBench,
-  makeTuft, makePebble,
-} from './props-catalog.js';
+import { CATALOG, buildProp, enableSway } from './props-catalog.js';
+import { BIOMES, makeLandform, sstep, clamp, lerp } from './terrain-gen.js';
+import { generateProps } from './mapgen.js';
 import { getTerrainTex, terrainTexturesReady } from './terrain-textures.js';
+import { LOW, buildLights, buildSky, buildWater, batchProps, buildGrass, buildFarForest, groundMaterial, simplified, trample } from './scenery.js';
+import { windTime } from './prop-kit.js';
 
 export { CATALOG };
 export const LEVEL_FORMAT = 'tms-level-v1';
+export const GEN = 2; // landform generation written into new levels
 
 export const MAP = {
   halfWidth: 150,   // x extent per side
   halfDepth: 205,   // z extent
-  hideMinX: 35,     // hide zone: the upper ravine wall
+  hideMinX: 35,     // hide zone
   hideMaxX: 110,
-  hideDepth: 120,   // z extent of the hide zone
+  hideDepth: 120,
 };
 
 export const MAP_LIST = [
-  { id: 'canyon', name: 'CANYON', desc: 'Steep river gorge. The original.' },
-  { id: 'foundry', name: 'FOUNDRY', desc: 'Industrial yards over a dead canal.' },
-  { id: 'rooftops', name: 'ROOFTOPS', desc: 'Hillside blocks over a storm channel.' },
-  { id: 'quarry', name: 'QUARRY', desc: 'Flooded dig site and timber works.' },
+  { id: 'canyon', name: 'CANYON', desc: 'Forested river gorge.' },
+  { id: 'foundry', name: 'FOUNDRY', desc: 'Freight yards over a dead canal.' },
+  { id: 'rooftops', name: 'ROOFTOPS', desc: 'Terraced town above a storm channel.' },
+  { id: 'quarry', name: 'QUARRY', desc: 'Cut stone benches around a flooded pit.' },
 ];
 
-// Slope shape + atmosphere per map. All slopes stay monotonic; only the
-// steepness, roughness, and dressing change.
-const CFG = {
-  canyon: { base: -15, amp: 85, pw: 1.5, carve: 4, rough: 1.1, wallNoise: 0.08, waterY: -13, waterColor: 0x4b9dd9, skyTop: 0x6fa8e8, skyHorizon: 0xf5dcb4, fogFar: 980 },
-  foundry: { base: -10, amp: 54, pw: 1.3, carve: 3.5, rough: 0.45, wallNoise: 0.04, waterY: -10.5, waterColor: 0x5a7a68, skyTop: 0x93aabb, skyHorizon: 0xf0d9be, fogFar: 880 },
-  rooftops: { base: -9, amp: 50, pw: 1.25, carve: 3, rough: 0.4, wallNoise: 0.05, waterY: -9, waterColor: 0x6d8391, skyTop: 0x7fb0dd, skyHorizon: 0xf7ddc0, fogFar: 950 },
-  quarry: { base: -16, amp: 80, pw: 1.7, carve: 3, rough: 0.9, wallNoise: 0.06, waterY: -10, waterColor: 0x36c9be, skyTop: 0xc9a468, skyHorizon: 0xf5d4a2, fogFar: 900 },
+// Shape constants of the original (gen 1) slope, for maps saved before gen 2.
+const GEN1 = {
+  canyon: { base: -15, amp: 85, pw: 1.5, carve: 4, rough: 1.1, wallNoise: 0.08 },
+  foundry: { base: -10, amp: 54, pw: 1.3, carve: 3.5, rough: 0.45, wallNoise: 0.04 },
+  rooftops: { base: -9, amp: 50, pw: 1.25, carve: 3, rough: 0.4, wallNoise: 0.05 },
+  quarry: { base: -16, amp: 80, pw: 1.7, carve: 3, rough: 0.9, wallNoise: 0.06 },
 };
 
-// Per-map tiling-texture recipe: which hand-painted tile goes on flat ground,
-// near water, and on steep walls, plus the snow-cap height (in stock units).
-const TEX_CFG = {
-  canyon:   { ground: 'grass',    groundLo: 'dirt', steep: 'cliff', tile: 13, snowY: 58 },
-  quarry:   { ground: 'gravel',   groundLo: 'dirt', steep: 'cliff', tile: 13, snowY: 999 },
-  foundry:  { ground: 'asphalt',  groundLo: 'asphalt', steep: 'cliff', tile: 16, snowY: 999 },
-  rooftops: { ground: 'concrete', groundLo: 'concrete', steep: 'cliff', tile: 14, snowY: 999 },
-};
+const STEP_UP = 0.6; // tallest ledge you can walk onto
 
-// A MeshLambert material whose diffuse is the hand-painted tiles blended by
-// slope + world height in the shader. Keeps three's lighting / shadows / fog;
-// only the base color is swapped for the texture blend.
-function buildTexturedTerrainMat(mapId, s, cfg, map) {
-  const T = TEX_CFG[mapId] || TEX_CFG.canyon;
-  const mat = new THREE.MeshLambertMaterial({ color: 0xffffff });
-  mat.onBeforeCompile = (shader) => {
-    shader.uniforms.uGround = { value: getTerrainTex(T.ground) };
-    shader.uniforms.uGroundLo = { value: getTerrainTex(T.groundLo) };
-    shader.uniforms.uSteep = { value: getTerrainTex(T.steep) };
-    shader.uniforms.uTile = { value: T.tile };
-    shader.uniforms.uLowY = { value: (cfg.waterY + 5) * s };
-    shader.uniforms.uSnowY = { value: T.snowY * s };
-    shader.uniforms.uS = { value: s };
-    shader.vertexShader = 'varying vec3 vWpos;\nvarying vec3 vWnorm;\n' +
-      shader.vertexShader.replace('#include <begin_vertex>',
-        '#include <begin_vertex>\n  vWpos = (modelMatrix * vec4(transformed, 1.0)).xyz;\n  vWnorm = normalize(mat3(modelMatrix) * normal);');
-    shader.fragmentShader =
-      'uniform sampler2D uGround;\nuniform sampler2D uGroundLo;\nuniform sampler2D uSteep;\n' +
-      'uniform float uTile;\nuniform float uLowY;\nuniform float uSnowY;\nuniform float uS;\n' +
-      'varying vec3 vWpos;\nvarying vec3 vWnorm;\n' +
-      shader.fragmentShader.replace('#include <color_fragment>', `#include <color_fragment>
-      {
-        vec2 tuv = vWpos.xz / uTile;
-        // Two-scale sampling breaks up the visible repeat of a small tile.
-        vec3 gCol = mix(texture2D(uGround, tuv).rgb, texture2D(uGround, tuv * 0.37 + 0.5).rgb, 0.28);
-        vec3 gLo  = texture2D(uGroundLo, tuv).rgb;
-        vec3 cCol = mix(texture2D(uSteep, tuv).rgb, texture2D(uSteep, tuv * 0.41 + 0.2).rgb, 0.3);
-        float lowF = smoothstep(uLowY + 8.0 * uS, uLowY - 4.0 * uS, vWpos.y);
-        vec3 base = mix(gCol, gLo, lowF);
-        float steep = smoothstep(0.16, 0.46, 1.0 - clamp(vWnorm.y, 0.0, 1.0));
-        vec3 col = mix(base, cCol, steep);
-        float snowF = smoothstep(uSnowY, uSnowY + 10.0 * uS, vWpos.y) * (1.0 - 0.6 * steep);
-        col = mix(col, vec3(0.90, 0.93, 0.96), snowF);
-        float macro = texture2D(uGround, tuv * 0.09).g;   // large-scale variation, lighten-only
-        col *= mix(1.0, 1.18, macro);
-        diffuseColor.rgb = col * 1.22;   // textures upload as sRGB → already linear here
-      }`);
+// Grid lines: 2 m cells over the arena, stretching out to the horizon.
+function axis(half) {
+  const n = Math.ceil(half / 2), lines = [];
+  for (let i = -n; i <= n; i++) lines.push(i * 2);
+  let step = 2.6, v = n * 2;
+  while (v < 1050) { v += step; step *= 1.2; lines.push(v); lines.unshift(-v); }
+  const pre = (lines.length - (2 * n + 1)) / 2;
+  const find = (x) => {
+    if (x >= -n * 2 && x < n * 2) return pre + Math.floor((x + n * 2) / 2);
+    let lo = 0, hi = lines.length - 2;
+    while (lo < hi) { const m = (lo + hi + 1) >> 1; if (lines[m] <= x) lo = m; else hi = m - 1; }
+    return lo;
   };
-  mat.customProgramCacheKey = () => 'tms-terrain-' + mapId;
-  return mat;
+  return { lines, find, n: lines.length };
 }
 
-// buildWorld(seed, mapId) — stock procedural battlefield (legacy path,
-// rand() call order must never change: multiplayer peers rebuild it from
-// the seed alone).
-// buildWorld(seed, mapId, level) — authored battlefield: terrain still comes
-// from (seed, mapId), but props/spawns come from a tms-level-v1 file (see
-// README §9). Both peers receive the same level JSON, so determinism holds.
 export function buildWorld(seed, mapId = 'canyon', level = null) {
-  const cfg = CFG[mapId] || CFG.canyon;
-  const rand = mulberry32(seed);
-  const { fbm } = makeNoise(rand);
+  if (!BIOMES[mapId]) mapId = 'canyon';
+  const bio = BIOMES[mapId], rand = mulberry32(seed), { fbm } = makeNoise(rand);
+  const gen = level ? (level.gen || 1) : GEN;
 
-  // --- Arena geometry -------------------------------------------------
-  // Authored levels may shrink the battlefield and change its footprint;
-  // stock maps are always the full-size rectangle (scale 1). All playable
-  // extents live on this per-world `map` object — game code should read it
-  // instead of the module-level MAP constants.
-  const shape = (level && level.arena && level.arena.shape) || 'rectangle';
-  const s = THREE.MathUtils.clamp((level && level.arena && level.arena.scale) || 1, 0.4, 1);
-  // base 'valley' = the stock ravine formula; 'flat' = a blank sculpting
-  // canvas at grass level with boundary rims (dig ~13 units to hit water).
-  const base = (level && level.arena && level.arena.base) === 'flat' ? 'flat' : 'valley';
-  const zRatio = shape === 'rectangle' ? 1 : MAP.halfWidth / MAP.halfDepth; // square/circle: depth = width
+  // --- Arena geometry ---
+  const arena = (level && level.arena) || {};
+  const shape = arena.shape || 'rectangle';
+  const s = clamp(arena.scale || 1, 0.4, 1);
+  const base = arena.base === 'flat' ? 'flat' : 'valley';
+  const zRatio = shape === 'rectangle' ? 1 : MAP.halfWidth / MAP.halfDepth;
   const map = {
-    shape,
-    scale: s,
-    base,
-    halfWidth: MAP.halfWidth * s,
-    halfDepth: MAP.halfDepth * zRatio * s,
-    hideMinX: MAP.hideMinX * s,
-    hideMaxX: MAP.hideMaxX * s,
-    hideDepth: MAP.hideDepth * zRatio * s,
-    waterY: cfg.waterY * s,
+    shape, scale: s, base, gen,
+    halfWidth: MAP.halfWidth * s, halfDepth: MAP.halfDepth * zRatio * s,
+    hideMinX: MAP.hideMinX * s, hideMaxX: MAP.hideMaxX * s, hideDepth: MAP.hideDepth * zRatio * s,
+    waterY: bio.waterY * s,
   };
+  const land = makeLandform(rand, fbm, mapId, gen, GEN1[mapId]);
 
-  // --- Sculpted terrain offsets ----------------------------------------
-  // A coarse height-delta grid over the playable area, painted in the map
-  // editor and carried in the level file. getHeight() adds it, so every
-  // downstream system (sightlines, exposure, movement, spawns) respects
-  // sculpted terrain automatically. null on stock procedural maps.
-  const offGrid = {
-    cols: Math.max(24, Math.round(map.halfWidth * 2 / 5)),
-    rows: Math.max(24, Math.round(map.halfDepth * 2 / 5)),
-  };
+  // --- Sculpted offsets (map editor), a coarse height-delta grid ---
+  const offGrid = { cols: Math.max(24, Math.round(map.halfWidth * 2 / 5)), rows: Math.max(24, Math.round(map.halfDepth * 2 / 5)) };
   let offsets = null;
   if (level) {
     offsets = new Float32Array((offGrid.cols + 1) * (offGrid.rows + 1));
     const ho = level.heightOffsets;
-    if (ho && ho.cols === offGrid.cols && ho.rows === offGrid.rows && Array.isArray(ho.data)) {
-      offsets.set(ho.data);
-    }
+    if (ho && ho.cols === offGrid.cols && ho.rows === offGrid.rows && Array.isArray(ho.data)) offsets.set(ho.data);
   }
-  function offsetAt(wx, wz) {
+  function offsetAt(x, z) {
     if (!offsets) return 0;
-    const u = THREE.MathUtils.clamp((wx + map.halfWidth) / (map.halfWidth * 2) * offGrid.cols, 0, offGrid.cols - 1e-6);
-    const v = THREE.MathUtils.clamp((wz + map.halfDepth) / (map.halfDepth * 2) * offGrid.rows, 0, offGrid.rows - 1e-6);
-    const ix = u | 0, iz = v | 0, fx = u - ix, fz = v - iz;
-    const c1 = offGrid.cols + 1;
-    const a = offsets[iz * c1 + ix], b = offsets[iz * c1 + ix + 1];
-    const cA = offsets[(iz + 1) * c1 + ix], d = offsets[(iz + 1) * c1 + ix + 1];
-    return (a * (1 - fx) + b * fx) * (1 - fz) + (cA * (1 - fx) + d * fx) * fz;
+    const u = clamp((x / map.halfWidth + 1) / 2 * offGrid.cols, 0, offGrid.cols - 1e-6), v = clamp((z / map.halfDepth + 1) / 2 * offGrid.rows, 0, offGrid.rows - 1e-6);
+    const i = u | 0, j = v | 0, c = offGrid.cols + 1, o = j * c + i;
+    return lerp(lerp(offsets[o], offsets[o + 1], u - i), lerp(offsets[o + c], offsets[o + c + 1], u - i), v - j);
   }
 
-  // The stock height formula in full-size coordinates; smaller arenas
-  // sample it scaled so the ravine and rims compress proportionally.
-  function baseHeight(wx, wz) {
+  // Landform before sculpting and levelling, in world metres.
+  function baseHeight(x, z) {
+    const ax = Math.abs(x), az = Math.abs(z);
+    const out = shape === 'circle' ? Math.hypot(x, z) - map.halfWidth * 1.15 : Math.max(ax - map.halfWidth * 1.12, az - map.halfDepth * 1.12);
+    const rim = () => 0.75 + 0.5 * fbm(x / 42 + 9, z / 42 + 9, 3);
+    let h;
     if (base === 'flat') {
-      // Blank canvas: near-level ground with a hint of texture, walled in
-      // by rim mountains that follow the arena footprint.
-      let h = 2 * s + (fbm(wx / 18 + 40, wz / 18 + 40, 2) - 0.5) * 0.9 * s;
-      const rimN = 0.75 + 0.5 * fbm(wx / 42 + 9, wz / 42 + 9, 3);
-      if (shape === 'circle') {
-        const r = Math.hypot(wx, wz);
-        h += THREE.MathUtils.smoothstep(r, map.halfWidth * 0.96, map.halfWidth * 1.5) * 32 * s * rimN;
-      } else {
-        const rimX = THREE.MathUtils.smoothstep(Math.abs(wx), map.halfWidth * 0.94, map.halfWidth * 1.5);
-        const rimZ = THREE.MathUtils.smoothstep(Math.abs(wz), map.halfDepth * 0.94, map.halfDepth * 1.5);
-        h += Math.max(rimX, rimZ) * 32 * s * rimN;
-      }
-      return h;
+      h = 2 * s + (fbm(x / 18 + 40, z / 18 + 40, 2) - 0.5) * 0.9 * s;
+      const e = shape === 'circle' ? sstep(Math.hypot(x, z), map.halfWidth * 0.96, map.halfWidth * 1.5)
+        : Math.max(sstep(ax, map.halfWidth * 0.94, map.halfWidth * 1.5), sstep(az, map.halfDepth * 0.94, map.halfDepth * 1.5));
+      h += e * 32 * s * rim();
+    } else {
+      h = land.height(x / s, z / s) * s;
+      if (shape === 'circle') h += sstep(Math.hypot(x, z), map.halfWidth * 0.96, map.halfWidth * 1.5) * 34 * s * rim();
+      else if (shape === 'square') h += sstep(az, map.halfDepth * 0.92, map.halfDepth * 1.55) * 30 * s * rim();
     }
-    const x = wx / s, z = wz / s;
-    // the middle strip S-curves out of sight beyond the playable area
-    const env = 10 + 110 * THREE.MathUtils.smoothstep(Math.abs(z), 145, 290);
-    const meander = Math.sin(z * 0.0075) * env;
-    const axc = Math.abs(x - meander);
-    // tight, steep ravine: full wall height packed into a ~95m run
-    const t = THREE.MathUtils.clamp((axc - 10) / 95, 0, 1);
-    const wallShape = 1 + ((fbm(z / 130 + 7, x < 0 ? 3.1 : 9.7, 3) - 0.5) * 2) * cfg.wallNoise;
-    let h = cfg.base + cfg.amp * Math.pow(t, cfg.pw) * wallShape;
-    h += -cfg.carve * (1 - THREE.MathUtils.smoothstep(axc, 0, 14)); // channel carve
-    h += (fbm(x / 13 + 40, z / 13 + 40, 2) - 0.5) * cfg.rough;      // fine roughness only
-    const rimX = THREE.MathUtils.smoothstep(Math.abs(x), 114, 150) * 26;
-    const endM = THREE.MathUtils.smoothstep(Math.abs(z), 195, 300) * 42 * THREE.MathUtils.smoothstep(axc, 18, 70);
-    const rim = Math.max(rimX, endM) * (0.72 + 0.55 * fbm(x / 42 + 3, z / 42 + 3, 3));
-    let out = (h + rim) * s;
-    // Square/circle arenas end sooner than the stock formula's mountains,
-    // so raise their own rims from the arena boundary outward.
-    if (shape === 'circle') {
-      const r = Math.hypot(wx, wz);
-      out += THREE.MathUtils.smoothstep(r, map.halfWidth * 0.96, map.halfWidth * 1.5) * 34 * s *
-        (0.75 + 0.5 * fbm(wx / 42 + 9, wz / 42 + 9, 3));
-    } else if (shape === 'square') {
-      out += THREE.MathUtils.smoothstep(Math.abs(wz), map.halfDepth * 0.92, map.halfDepth * 1.55) * 30 * s *
-        (0.75 + 0.5 * fbm(wx / 42 + 9, wz / 42 + 9, 3));
-    }
-    return out;
+    if (out <= 0) return h;
+    const dr = base === 'flat' ? 999 : Math.abs(x / s - land.riverX(z / s));
+    return h + land.farRange(x / s, z / s, out / s) * s * sstep(dr, 25, 170);
   }
+
+  // --- Height grid. Feet, bullets, sightlines and the mesh all read this one
+  // triangulated surface, so what you see is exactly what blocks you. ---
+  const GX = axis(map.halfWidth + 4), GZ = axis(map.halfDepth + 4), W = GX.n, D = GZ.n;
+  const H0 = new Float32Array(W * D), H = new Float32Array(W * D);
+  for (let j = 0; j < D; j++) for (let i = 0; i < W; i++) H0[j * W + i] = baseHeight(GX.lines[i], GZ.lines[j]);
 
   function getHeight(x, z) {
-    return offsets ? baseHeight(x, z) + offsetAt(x, z) : baseHeight(x, z);
+    const i = GX.find(x), j = GZ.find(z), o = j * W + i;
+    const u = clamp((x - GX.lines[i]) / (GX.lines[i + 1] - GX.lines[i]), 0, 1), v = clamp((z - GZ.lines[j]) / (GZ.lines[j + 1] - GZ.lines[j]), 0, 1);
+    return u + v <= 1 ? H[o] + (H[o + 1] - H[o]) * u + (H[o + W] - H[o]) * v
+      : H[o + W + 1] + (H[o + W] - H[o + W + 1]) * (1 - u) + (H[o + 1] - H[o + W + 1]) * (1 - v);
   }
+  const slopeAt = (x, z) => Math.hypot(getHeight(x + 1.2, z) - getHeight(x - 1.2, z), getHeight(x, z + 1.2) - getHeight(x, z - 1.2)) / 2.4;
 
-  // Smooth surface normal sampled analytically from the height field (central
-  // differences). Consistent for the initial build AND editor re-sculpts, so
-  // the terrain shades as one soft surface instead of hard triangle facets.
-  const _sn = new THREE.Vector3();
-  function surfaceNormal(x, z) {
-    const e = 0.75 * s;
-    const hL = getHeight(x - e, z), hR = getHeight(x + e, z);
-    const hD = getHeight(x, z - e), hU = getHeight(x, z + e);
-    return _sn.set(hL - hR, 2 * e, hD - hU).normalize();
+  // Level ground under big rigid props, blended back into the hill.
+  let pads = [];
+  function applyPads() {
+    for (const p of pads) {
+      const R = Math.hypot(p.hx, p.hz) + p.skirt, c = Math.cos(p.rot), n = Math.sin(p.rot);
+      for (let j = GZ.find(p.z - R); j <= GZ.find(p.z + R) + 1; j++) for (let i = GX.find(p.x - R); i <= GX.find(p.x + R) + 1; i++) {
+        const dx = GX.lines[i] - p.x, dz = GZ.lines[j] - p.z;
+        const d = Math.hypot(Math.max(0, Math.abs(dx * c - dz * n) - p.hx), Math.max(0, Math.abs(dx * n + dz * c) - p.hz));
+        if (d < p.skirt) { const k = j * W + i; H[k] = lerp(p.h, H[k], sstep(d, 0, p.skirt)); }
+      }
+    }
   }
+  function bake() {
+    H.set(H0);
+    if (offsets) for (let j = 0; j < D; j++) for (let i = 0; i < W; i++) H[j * W + i] += offsetAt(GX.lines[i], GZ.lines[j]);
+    applyPads();
+  }
+  function levelGround(props) {
+    pads = [];
+    bake();
+    if (gen < 2) return;
+    for (const p of props) {
+      const e = CATALOG[p.type];
+      if (!e || !e.box || e.align || e.foot < 2.5) continue;
+      const k = p.scale || 1, hw = { container: [3.3, 1.6], building: [6.4, 6.4], house: [5.2, 3.8], warehouse: [8, 6.5] }[p.type] || [e.foot * 0.75, e.foot * 0.75];
+      pads.push({ x: p.x, z: p.z, rot: p.rot || 0, hx: hw[0] * k + 1, hz: hw[1] * k + 1, skirt: 5, h: getHeight(p.x, p.z) });
+    }
+    applyPads();
+  }
+  bake();
 
   const group = new THREE.Group();
-  const colliders = [];     // terrain + props — bullets test against these
-  const propColliders = []; // props only — cheap sightline tests
-  const circles = [];       // 2D movement blockers {x, z, r}
 
-  // --- Terrain mesh with faceted per-face coloring ---
-  const W = 680 * s, D = 660 * s;
-  let terrainGeo = new THREE.PlaneGeometry(W, D, 132, 128);
-  terrainGeo.rotateX(-Math.PI / 2);
-  {
-    const posAttr = terrainGeo.attributes.position;
-    for (let i = 0; i < posAttr.count; i++) {
-      posAttr.setY(i, getHeight(posAttr.getX(i), posAttr.getZ(i)));
-    }
+  // --- Terrain mesh ---
+  const P = new Float32Array(W * D * 3), N = new Float32Array(W * D * 3), M = new Float32Array(W * D * 3), idx = new Uint32Array((W - 1) * (D - 1) * 6);
+  for (let j = 0, q = 0; j < D; j++) for (let i = 0; i < W; i++) {
+    const o = j * W + i; P[o * 3] = GX.lines[i]; P[o * 3 + 2] = GZ.lines[j];
+    if (i < W - 1 && j < D - 1) { idx[q++] = o; idx[q++] = o + W; idx[q++] = o + 1; idx[q++] = o + W; idx[q++] = o + W + 1; idx[q++] = o + 1; }
   }
-  terrainGeo = terrainGeo.toNonIndexed();
-  {
-    // Smooth normals from the height field (not per-face) → soft shading.
-    const pos = terrainGeo.attributes.position;
-    const nor = new Float32Array(pos.count * 3);
-    for (let i = 0; i < pos.count; i++) {
-      const n = surfaceNormal(pos.getX(i), pos.getZ(i));
-      nor[i * 3] = n.x; nor[i * 3 + 1] = n.y; nor[i * 3 + 2] = n.z;
+  const terrainGeo = new THREE.BufferGeometry();
+  terrainGeo.setAttribute('position', new THREE.BufferAttribute(P, 3));
+  terrainGeo.setAttribute('normal', new THREE.BufferAttribute(N, 3));
+  terrainGeo.setAttribute('mask', new THREE.BufferAttribute(M, 3)); // road, slab, litter
+  terrainGeo.setIndex(new THREE.BufferAttribute(idx, 1));
+  if (base !== 'flat') for (let o = 0; o < W * D; o++) {
+    const x = P[o * 3] / s, z = P[o * 3 + 2] / s;
+    if (Math.abs(x) < 190 && Math.abs(z) < 260) { M[o * 3] = land.road(x, z); M[o * 3 + 1] = land.paved(x, z); }
+  }
+  function refreshMesh(i0 = 0, i1 = W - 1, j0 = 0, j1 = D - 1) {
+    for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
+      const o = j * W + i, l = Math.max(i - 1, 0), r = Math.min(i + 1, W - 1), u = Math.max(j - 1, 0), d = Math.min(j + 1, D - 1);
+      P[o * 3 + 1] = H[o];
+      const nx = -(H[j * W + r] - H[j * W + l]) / (GX.lines[r] - GX.lines[l]), nz = -(H[d * W + i] - H[u * W + i]) / (GZ.lines[d] - GZ.lines[u]), q = 1 / Math.hypot(nx, 1, nz);
+      N[o * 3] = nx * q; N[o * 3 + 1] = q; N[o * 3 + 2] = nz * q;
     }
-    terrainGeo.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
+    terrainGeo.attributes.position.needsUpdate = terrainGeo.attributes.normal.needsUpdate = true;
+  }
+  const terrain = new THREE.Mesh(terrainGeo, terrainTexturesReady() ? groundMaterial(mapId, bio, map, getTerrainTex)
+    : new THREE.MeshLambertMaterial({ color: bio.grass.tip }));
+  terrain.receiveShadow = terrain.castShadow = true;
+  terrain.frustumCulled = false;
+  group.add(terrain);
+
+  // Editor: re-derive the ground after mutating `offsets` inside this box.
+  function updateTerrainRegion(minX, minZ, maxX, maxZ) {
+    bake();
+    refreshMesh(Math.max(GX.find(minX) - 2, 0), Math.min(GX.find(maxX) + 3, W - 1), Math.max(GZ.find(minZ) - 2, 0), Math.min(GZ.find(maxZ) + 3, D - 1));
   }
 
-  const c = new THREE.Color();
-  const grass = new THREE.Color(0x5d7a3a);
-  const tan = new THREE.Color(0x9a8a64);
-  const dirt = new THREE.Color(0x6e5b3e);
-  const rock = new THREE.Color(0x83807a);
-  const snow = new THREE.Color(0xe8ecef);
-  const asphalt = new THREE.Color(0x6b6d68);
-  const concrete = new THREE.Color(0x8f938e);
-  const sludge = new THREE.Color(0x474d42);
-  const lot = new THREE.Color(0x8f8474);
-  const channel = new THREE.Color(0x9aa0a3);
-  const qLight = new THREE.Color(0xd0a866);
-  const qDark = new THREE.Color(0xa07946);
-  const qPale = new THREE.Color(0xc9b489);
+  // ---------------- Props & collision ----------------
+  // blockers: one per solid or sight-blocking prop. `meshes` are detached
+  // collision meshes (world matrices only), tested after a cheap 2D reject.
+  const blockers = [];
+  const _hit = { nx: 0, nz: 0, d: 0 }, _b2 = new THREE.Box3();
+  const _box = new THREE.Box3(), _v = new THREE.Vector3(), _q = new THREE.Quaternion(), _up = new THREE.Vector3(0, 1, 0), _n = new THREE.Vector3();
 
-  // y is in full-size (stock) height units — divide world y by `s` first.
-  const paint = (y) => {
-    if (mapId === 'foundry') {
-      c.copy(asphalt).lerp(concrete, THREE.MathUtils.smoothstep(y, 2, 30) * 0.55);
-      c.lerp(dirt, Math.max(0, (fbm(y * 0.3 + 5, y, 2) - 0.6)) * 0.8); // oil-stain mottling
-      if (y < -7) c.lerp(sludge, 0.75);
-    } else if (mapId === 'rooftops') {
-      c.copy(asphalt).lerp(lot, THREE.MathUtils.smoothstep(y, 3, 26) * 0.6);
-      if (y > 30) c.lerp(rock, Math.min((y - 30) / 14, 1) * 0.6);
-      if (y < cfg.waterY + 3) c.copy(channel); // concrete storm channel
-    } else if (mapId === 'quarry') {
-      // banded benches painted onto a smooth slope
-      c.copy(qLight).lerp(qDark, (Math.sin(y * 0.85) + 1) * 0.5 * 0.55);
-      if (y > 40) c.lerp(qPale, Math.min((y - 40) / 15, 1) * 0.7);
-      if (y < cfg.waterY - 1) c.lerp(dirt, 0.7);
-    } else { // canyon
-      c.copy(tan).lerp(grass, THREE.MathUtils.smoothstep(y, 0, 22) * 0.85);
-      if (y > 44) c.lerp(rock, Math.min((y - 44) / 10, 1) * 0.85);
-      if (y > 58) c.lerp(snow, Math.min((y - 58) / 8, 1) * 0.9);
-      if (y < -9) c.lerp(dirt, Math.min((-9 - y) / 5, 1) * 0.85);
+  // Seat a prop on the ground: buried a little so edges never float, tilted
+  // with the slope if it's something that would lie on it.
+  function seat(g, type, x, z, rot, scale = 1) {
+    const e = CATALOG[type];
+    g.position.set(x, getHeight(x, z) - (e.sink || 0) * scale - (e.mesh ? Math.min(slopeAt(x, z), 1.2) * e.foot * scale * 0.22 : 0), z);
+    if (scale !== 1 || g.scale.x !== 1) g.scale.setScalar(scale);
+    g.quaternion.setFromAxisAngle(_up, rot);
+    if (e.align) {
+      const d = 1.1, hx = getHeight(x + d, z) - getHeight(x - d, z), hz = getHeight(x, z + d) - getHeight(x, z - d);
+      g.quaternion.premultiply(_q.setFromUnitVectors(_up, _n.set(-hx, 2 * d, -hz).normalize()));
     }
+    g.updateMatrixWorld(true);
+  }
+
+  // Sightlines are tested thousands of times a second; dense models use a
+  // simplified copy there. Bullets always test the real mesh.
+  function sightMesh(m) {
+    const g = m.geometry;
+    if ((g.index ? g.index.count : g.attributes.position.count) < 2700) return m;
+    const o = new THREE.Mesh(simplified(g), m.material);
+    o.matrixWorld.copy(m.matrixWorld);
+    return o;
+  }
+
+  function register(g, type, r = 0) {
+    const e = CATALOG[type];
+    if (e.decor) return;
+    const src = g.userData.proxy || g, meshes = [];
+    if (src !== g) { src.position.copy(g.position); src.quaternion.copy(g.quaternion); src.scale.copy(g.scale); src.updateMatrixWorld(true); }
+    src.traverse((o) => { if (o.isMesh) meshes.push(o); });
+    _box.makeEmpty();
+    for (const m of meshes) { if (!m.geometry.boundingBox) m.geometry.computeBoundingBox(); _box.union(_b2.copy(m.geometry.boundingBox).applyMatrix4(m.matrixWorld)); }
+    const c = _box.getCenter(new THREE.Vector3()), b = {
+      type, meshes, sight: meshes.map(sightMesh), penetrable: !!e.penetrable, cx: c.x, cz: c.z, rad: Math.hypot(_box.max.x - _box.min.x, _box.max.z - _box.min.z) / 2,
+      y0: _box.min.y, y1: _box.max.y, x: g.position.x, z: g.position.z, r: 0, obb: null, top: e.penetrable ? -Infinity : _box.max.y, solidMesh: !!e.mesh,
+    };
+    if (e.box) {
+      // Footprint in the prop's own frame.
+      const inv = new THREE.Matrix4().copy(g.matrixWorld).invert(), loc = new THREE.Box3(), mm = new THREE.Matrix4();
+      for (const m of meshes) loc.union(_b2.copy(m.geometry.boundingBox).applyMatrix4(mm.multiplyMatrices(inv, m.matrixWorld)));
+      _v.set(0, 0, 1).applyQuaternion(g.quaternion); const yaw = Math.atan2(_v.x, _v.z), k = g.scale.x, cs = Math.cos(yaw), sn = Math.sin(yaw);
+      const lx = (loc.min.x + loc.max.x) / 2 * k, lz = (loc.min.z + loc.max.z) / 2 * k;
+      b.obb = { x: b.x + lx * cs + lz * sn, z: b.z - lx * sn + lz * cs, hx: (loc.max.x - loc.min.x) / 2 * k, hz: (loc.max.z - loc.min.z) / 2 * k, c: cs, s: sn };
+      if (e.deck) b.top = surfaceOf(b, b.obb.x, b.obb.z, Infinity) ?? b.top; // stand on the deck, not the handrail
+    } else b.r = e.block(r) * g.scale.x;
+    blockers.push(b);
+  }
+
+  const down = new THREE.Raycaster();
+  function surfaceOf(b, x, z, below) {
+    down.set(_v.set(x, Math.min(b.y1 + 1, below + 0.01), z), _n.set(0, -1, 0)); down.far = 60;
+    let y = null;
+    for (const m of b.meshes) { const h = down.intersectObject(m, false)[0]; if (h && (y === null || h.point.y > y)) y = h.point.y; }
+    return y;
+  }
+
+  const placed = [];
+  function litter() { // shade and debris under props grounds them visually
+    for (let o = 2; o < M.length; o += 3) M[o] = 0;
+    for (const p of placed) {
+      const e = CATALOG[p.type], R = e.foot * (p.scale || 1) * (e.penetrable ? 1.5 : 1) + 0.8, a = e.decor ? 0 : e.penetrable ? 0.85 : 0.6;
+      for (let j = GZ.find(p.z - R); j <= GZ.find(p.z + R) + 1; j++) for (let i = GX.find(p.x - R); i <= GX.find(p.x + R) + 1; i++) {
+        const o = (j * W + i) * 3 + 2, d = Math.hypot(GX.lines[i] - p.x, GZ.lines[j] - p.z);
+        M[o] = Math.max(M[o], a * (1 - sstep(d, R * 0.35, R)));
+      }
+    }
+    terrainGeo.attributes.mask.needsUpdate = true;
+  }
+  const dress = (opts = {}) => generateProps({
+    rand: opts.rand || rand, land, mapId, map, density: opts.density || 1, ground: getHeight, steep: slopeAt,
+  });
+
+  const props = level && Array.isArray(level.props) ? level.props.filter((p) => CATALOG[p.type]) : dress();
+  let lods = [], batched = [];
+  {
+    enableSway();
+    levelGround(props);
+    refreshMesh();
+    const bag = [];
+    props.forEach((p, i) => {
+      const { g, r } = buildProp(p.type, p.v ?? ((i + 1) * 2654435761 ^ seed)), scale = p.scale > 0 ? p.scale : 1;
+      seat(g, p.type, p.x, p.z, p.rot ?? 0, scale);
+      register(g, p.type, r);
+      placed.push(p);
+      const tint = ((p.v >>> 0) % 1000) / 500 - 1;
+      g.traverse((o) => { if (o.isMesh) bag.push({ mesh: o, tint: CATALOG[p.type].penetrable || CATALOG[p.type].mesh ? tint : 0, kind: p.type === 'pine' ? 'pine' : p.type === 'rock' || p.type === 'outcrop' || p.type === 'pebble' ? 'stone' : '' }); });
+    });
+    litter();
+    lods = batchProps(group, bag, bio.stone);
+    batched = bag;
+  }
+
+  // --- Sky, light, water, vegetation ---
+  const sun = buildLights(group, bio, map);
+  buildSky(group, bio);
+  buildFarForest(group, bio, map, seed, getHeight, slopeAt);
+  let water = null, grass = [];
+  function bare(x, z) {
+    const o = (GZ.find(z + 1) * W + GX.find(x + 1)) * 3;
+    const n = fbm(x / 9 + 60, z / 9 + 60, 2); // meadow texture: thick here, thin there
+    return clamp(Math.max(M[o] * 2, M[o + 1] * 1.05, M[o + 2] * 0.9) + sstep(0.62 - n, 0, 0.35) * 0.75, 0, 1);
+  }
+  function refreshScenery() {
+    for (const o of [water, ...grass.map((g) => g.im)]) if (o) { group.remove(o); if (o.dispose) o.dispose(); }
+    water = buildWater(group, bio, map, getHeight, land.riverX);
+    grass = buildGrass(group, bio, map, seed, { getHeight, slopeAt, bare });
+    sun.shadow.needsUpdate = true;
+  }
+  refreshScenery();
+
+  // ---------------- Queries ----------------
+  const ray = new THREE.Raycaster(), _d = new THREE.Vector3(), _o = new THREE.Vector3();
+  const nearSeg = (b, ox, oz, dx, dz, len2) => {
+    const t = len2 > 0 ? clamp(((b.cx - ox) * dx + (b.cz - oz) * dz) / len2, 0, 1) : 0, x = ox + dx * t - b.cx, z = oz + dz * t - b.cz;
+    return x * x + z * z < b.rad * b.rad;
   };
 
-  // Per-face brightness jitter is rolled once at build (and kept, so the
-  // editor can repaint sculpted faces without re-rolling their look).
-  const faceJitter = new Float32Array(terrainGeo.attributes.position.count / 3);
-  {
-    const posAttr = terrainGeo.attributes.position;
-    const colors = new Float32Array(posAttr.count * 3);
-    for (let f = 0; f < posAttr.count; f += 3) {
-      const y = (posAttr.getY(f) + posAttr.getY(f + 1) + posAttr.getY(f + 2)) / 3;
-      paint(y / s);
-      const jitter = 0.94 + rand() * 0.12;
-      faceJitter[f / 3] = jitter;
-      for (let v = 0; v < 3; v++) {
-        colors[(f + v) * 3] = c.r * jitter;
-        colors[(f + v) * 3 + 1] = c.g * jitter;
-        colors[(f + v) * 3 + 2] = c.b * jitter;
-      }
+  function losClear(from, to) {
+    _d.subVectors(to, from);
+    const dist = _d.length(), dx = _d.x, dy = _d.y, dz = _d.z;
+    if (dist < 2) return true;
+    const steps = Math.ceil(dist / 2.5);
+    for (let i = 1; i < steps; i++) { const t = i / steps; if (getHeight(from.x + dx * t, from.z + dz * t) > from.y + dy * t) return false; }
+    ray.set(_o.copy(from), _d.divideScalar(dist));
+    const l2 = dx * dx + dz * dz, lo = Math.min(from.y, to.y), hi = Math.max(from.y, to.y);
+    for (const b of blockers) {
+      if (b.y0 > hi || b.y1 < lo || !nearSeg(b, from.x, from.z, dx, dz, l2)) continue;
+      // Forgive the ledge you peek over, but not foliage you are standing in:
+      // a bush that hides you from view has to count as hiding you.
+      ray.far = dist - (b.penetrable ? 0.2 : 1.2);
+      for (const m of b.sight) if (ray.intersectObject(m, false).length) return false;
     }
-    terrainGeo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-  }
-  // Material: when the hand-painted tiles are loaded, blend them across the
-  // surface by slope + height in the shader (keeps three's lighting, shadows,
-  // fog). Otherwise fall back to the faceted vertex-color look.
-  let terrainMat;
-  if (terrainTexturesReady()) {
-    terrainMat = buildTexturedTerrainMat(mapId, s, cfg, map);
-  } else {
-    terrainMat = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true });
-  }
-  const terrain = new THREE.Mesh(terrainGeo, terrainMat);
-  terrain.matrixAutoUpdate = false;
-  terrain.receiveShadow = true;
-  group.add(terrain);
-  colliders.push(terrain);
-
-  // Editor support: after mutating `offsets`, re-derive heights, colors,
-  // and normals for every terrain face touching the given world-space box.
-  function updateTerrainRegion(minX, minZ, maxX, maxZ) {
-    const pos = terrainGeo.attributes.position;
-    const col = terrainGeo.attributes.color;
-    const nor = terrainGeo.attributes.normal;
-    for (let f = 0; f < pos.count; f += 3) {
-      let touch = false;
-      for (let v = 0; v < 3 && !touch; v++) {
-        const x = pos.getX(f + v), z = pos.getZ(f + v);
-        touch = x >= minX && x <= maxX && z >= minZ && z <= maxZ;
-      }
-      if (!touch) continue;
-      for (let v = 0; v < 3; v++) {
-        pos.setY(f + v, getHeight(pos.getX(f + v), pos.getZ(f + v)));
-      }
-      const y = (pos.getY(f) + pos.getY(f + 1) + pos.getY(f + 2)) / 3;
-      paint(y / s);
-      const j = faceJitter[f / 3];
-      for (let v = 0; v < 3; v++) col.setXYZ(f + v, c.r * j, c.g * j, c.b * j);
-      for (let v = 0; v < 3; v++) {
-        const n = surfaceNormal(pos.getX(f + v), pos.getZ(f + v));
-        nor.setXYZ(f + v, n.x, n.y, n.z);
-      }
-    }
-    pos.needsUpdate = true;
-    col.needsUpdate = true;
-    nor.needsUpdate = true;
-    terrainGeo.computeBoundingSphere();
+    return true;
   }
 
-  // --- Gradient sky dome (horizon glow → sky) ---
-  {
-    const skyGeo = new THREE.SphereGeometry(1200, 24, 12);
-    const top = new THREE.Color(cfg.skyTop), horizon = new THREE.Color(cfg.skyHorizon);
-    const pos = skyGeo.attributes.position;
-    const cols = new Float32Array(pos.count * 3);
-    const cc = new THREE.Color();
-    for (let i = 0; i < pos.count; i++) {
-      const t = THREE.MathUtils.clamp((pos.getY(i) / 1200) * 1.7, 0, 1);
-      cc.copy(horizon).lerp(top, t);
-      cols[i * 3] = cc.r; cols[i * 3 + 1] = cc.g; cols[i * 3 + 2] = cc.b;
-    }
-    skyGeo.setAttribute('color', new THREE.BufferAttribute(cols, 3));
-    const dome = new THREE.Mesh(skyGeo, new THREE.MeshBasicMaterial({
-      vertexColors: true, side: THREE.BackSide, fog: false, depthWrite: false,
-    }));
-    dome.renderOrder = -1;
-    group.add(dome);
+  // First thing a bullet stops on. Trees are concealment, not cover.
+  function trace(from, dir, far = 1500) {
+    ray.set(from, dir); ray.far = far;
+    const l2 = (dir.x ** 2 + dir.z ** 2) * far * far, hits = ray.intersectObject(terrain, false);
+    for (const b of blockers) if (!b.penetrable && nearSeg(b, from.x, from.z, dir.x * far, dir.z * far, l2)) for (const m of b.meshes) { const h = ray.intersectObject(m, false)[0]; if (h) hits.push(h); }
+    return hits.reduce((a, h) => (!a || h.distance < a.distance ? h : a), null);
   }
 
-  // --- Water / channel floor ---
-  const water = new THREE.Mesh(
-    new THREE.PlaneGeometry(400 * s, 660 * s).rotateX(-Math.PI / 2),
-    new THREE.MeshLambertMaterial({ color: cfg.waterColor, transparent: true, opacity: 0.9 })
-  );
-  water.position.set(0, map.waterY, 0);
-  water.updateMatrix();
-  water.matrixAutoUpdate = false;
-  group.add(water); // visual only — sits below every sightline
-
-  // ---------------- Props (builders live in props-catalog.js) ----------------
-  // penetrable props (trees) block sightlines but NOT bullets.
-  // decor props are visual only — no colliders, no LOS impact (keep them small).
-  const _box = new THREE.Box3();
-  // rot: authored levels pin the Y rotation; the legacy scatter passes nothing
-  // and keeps consuming rand() here (call order is load-bearing).
-  function addProp(mesh, x, z, blockRadius, penetrable = false, decor = false, rot = null) {
-    mesh.position.set(x, getHeight(x, z), z);
-    mesh.rotation.y = rot == null ? rand() * Math.PI * 2 : rot;
-    mesh.updateMatrix();
-    mesh.matrixAutoUpdate = false;
-    group.add(mesh);
-    mesh.traverse((o) => {
-      if (o.isMesh) {
-        o.castShadow = true;
-        o.receiveShadow = true;
-        if (!decor) {
-          o.userData.penetrable = penetrable;
-          colliders.push(o);
-          propColliders.push(o);
-        }
-      }
-    });
-    if (!decor && blockRadius > 0) {
-      // top of the prop = a standable surface (trees excluded — you climb
-      // crates, not canopies)
-      let top = -Infinity;
-      if (!penetrable) {
-        _box.setFromObject(mesh);
-        top = _box.max.y;
-      }
-      circles.push({ x, z, r: blockRadius, top });
-    }
-  }
-  // ---------------- Scatter per map ----------------
-  function scatterSide(sideSign) {
-    const pz = () => (rand() * 2 - 1) * (map.hideDepth + 15);
-    const upperX = () => sideSign * (map.hideMinX + 4 + rand() * (map.hideMaxX - map.hideMinX - 8));
-    const slopeX = () => sideSign * (16 + rand() * Math.max(8, map.hideMinX - 22));
-
-    if (mapId === 'foundry') {
-      for (let i = 0; i < 24; i++) addProp(makeContainer(rand), upperX(), pz(), 3.2);
-      for (let i = 0; i < 5; i++) { const { g, r } = makeWarehouse(rand); addProp(g, upperX(), pz(), r); }
-      for (let i = 0; i < 4; i++) { const { g, r } = makeTank(rand); addProp(g, upperX(), pz(), r); }
-      for (let i = 0; i < 2; i++) addProp(makeSmokestack(rand), upperX(), pz(), 1.5);
-      for (let i = 0; i < 13; i++) addProp(makeCrates(rand), upperX(), pz(), 1.4);
-      for (let i = 0; i < 7; i++) addProp(makePipes(rand), upperX(), pz(), 1.2);
-      for (let i = 0; i < 6; i++) addProp(makeDeadTree(rand), upperX(), pz(), 0.5, true);
-      for (let i = 0; i < 14; i++) addProp(makeBarrel(rand), upperX(), pz(), 0.5);
-      for (let i = 0; i < 10; i++) addProp(makePallet(rand), upperX(), pz(), 0.8);
-      for (let i = 0; i < 4; i++) addProp(makeSpool(rand), upperX(), pz(), 0.8);
-      for (let i = 0; i < 8; i++) addProp(makeFence(rand), upperX(), pz(), 1.4);
-      for (let i = 0; i < 12; i++) addProp(makeTuft(rand), upperX(), pz(), 0, false, true);
-      for (let i = 0; i < 6; i++) addProp(makeContainer(rand), slopeX(), pz(), 3.2);
-      for (let i = 0; i < 7; i++) addProp(makeCrates(rand), slopeX(), pz(), 1.4);
-      for (let i = 0; i < 5; i++) addProp(makeBarrel(rand), slopeX(), pz(), 0.5);
-      for (let i = 0; i < 4; i++) addProp(makeDeadTree(rand), slopeX(), pz(), 0.5, true);
-    } else if (mapId === 'rooftops') {
-      for (let i = 0; i < 15; i++) { const { g, r } = makeBuilding(rand); addProp(g, upperX(), pz(), r); }
-      for (let i = 0; i < 15; i++) addProp(makeCar(rand), upperX(), pz(), 1.6);
-      for (let i = 0; i < 9; i++) { const { g, r } = makeRuin(rand); addProp(g, upperX(), pz(), r); }
-      for (let i = 0; i < 16; i++) addProp(makeCityTree(rand), upperX(), pz(), 0.6, true);
-      for (let i = 0; i < 3; i++) addProp(makeShed(rand), upperX(), pz(), 1.8);
-      for (let i = 0; i < 9; i++) addProp(makePlanter(rand), upperX(), pz(), 0.8);
-      for (let i = 0; i < 7; i++) addProp(makeBench(rand), upperX(), pz(), 0.9);
-      for (let i = 0; i < 8; i++) addProp(makeFence(rand), upperX(), pz(), 1.4);
-      for (let i = 0; i < 5; i++) addProp(makeBarrel(rand), upperX(), pz(), 0.5);
-      for (let i = 0; i < 18; i++) addProp(makeTuft(rand), upperX(), pz(), 0, false, true);
-      for (let i = 0; i < 7; i++) addProp(makeCar(rand), slopeX(), pz(), 1.6);
-      for (let i = 0; i < 8; i++) addProp(makeCityTree(rand), slopeX(), pz(), 0.6, true);
-      for (let i = 0; i < 4; i++) { const { g, r } = makeRuin(rand); addProp(g, slopeX(), pz(), r); }
-    } else if (mapId === 'quarry') {
-      for (let i = 0; i < 9; i++) { const { g, r } = makePlatform(rand); addProp(g, upperX(), pz(), r); }
-      for (let i = 0; i < 11; i++) { const { g, r } = makeOrePile(rand); addProp(g, upperX(), pz(), r * 0.9); }
-      for (let i = 0; i < 9; i++) addProp(makeTimberStack(rand), upperX(), pz(), 1.8);
-      for (let i = 0; i < 4; i++) addProp(makeShed(rand), upperX(), pz(), 1.8);
-      for (let i = 0; i < 15; i++) { const { g, r } = makeRock(rand); addProp(g, upperX(), pz(), r * 0.9); }
-      for (let i = 0; i < 9; i++) addProp(makePine(rand), upperX(), pz(), 1.0, true);
-      for (let i = 0; i < 9; i++) addProp(makeBarrel(rand), upperX(), pz(), 0.5);
-      for (let i = 0; i < 5; i++) addProp(makeSpool(rand), upperX(), pz(), 0.8);
-      for (let i = 0; i < 6; i++) addProp(makePallet(rand), upperX(), pz(), 0.8);
-      for (let i = 0; i < 5; i++) addProp(makeHay(rand), upperX(), pz(), 0.8);
-      for (let i = 0; i < 14; i++) addProp(makePebble(rand), upperX(), pz(), 0, false, true);
-      for (let i = 0; i < 9; i++) { const { g, r } = makeRock(rand); addProp(g, slopeX(), pz(), r * 0.9); }
-      for (let i = 0; i < 4; i++) { const { g, r } = makeOrePile(rand); addProp(g, slopeX(), pz(), r * 0.9); }
-      for (let i = 0; i < 3; i++) { const { g, r } = makePlatform(rand); addProp(g, slopeX(), pz(), r); }
-    } else { // canyon
-      for (let i = 0; i < 48; i++) addProp(makePine(rand), upperX(), pz(), 1.0, true);
-      for (let i = 0; i < 24; i++) { const { g, r } = makeRock(rand); addProp(g, upperX(), pz(), r * 0.9); }
-      for (let i = 0; i < 9; i++) { const { g, r } = makeRuin(rand); addProp(g, upperX(), pz(), r); }
-      for (let i = 0; i < 6; i++) addProp(makeDeadTree(rand), upperX(), pz(), 0.5, true);
-      for (let i = 0; i < 6; i++) addProp(makeHay(rand), upperX(), pz(), 0.8);
-      for (let i = 0; i < 5; i++) addProp(makeFence(rand), upperX(), pz(), 1.4);
-      for (let i = 0; i < 30; i++) addProp(makeTuft(rand), upperX(), pz(), 0, false, true);
-      for (let i = 0; i < 12; i++) addProp(makePebble(rand), upperX(), pz(), 0, false, true);
-      for (let i = 0; i < 18; i++) addProp(makePine(rand), slopeX(), pz(), 1.0, true);
-      for (let i = 0; i < 11; i++) { const { g, r } = makeRock(rand); addProp(g, slopeX(), pz(), r * 0.9); }
-      for (let i = 0; i < 12; i++) addProp(makeTuft(rand), slopeX(), pz(), 0, false, true);
-    }
-  }
-  if (level && Array.isArray(level.props)) {
-    // Authored level: build exactly what the file lists, in file order.
-    // Each prop's look is pinned by its own variant seed `v`, so editing one
-    // prop never re-rolls the appearance of the others.
-    for (let i = 0; i < level.props.length; i++) {
-      const p = level.props[i];
-      const entry = CATALOG[p.type];
-      if (!entry) continue; // ignore unknown types from newer files
-      const pr = mulberry32((p.v ?? ((i + 1) * 2654435761 ^ seed)) >>> 0);
-      const made = entry.make(pr);
-      const scale = p.scale > 0 ? p.scale : 1;
-      if (scale !== 1) made.g.scale.setScalar(scale);
-      const radius = entry.block(made.r || 0) * scale;
-      addProp(made.g, p.x, p.z, radius, !!entry.penetrable, !!entry.decor, p.rot ?? pr() * Math.PI * 2);
-    }
-  } else {
-    scatterSide(-1);
-    scatterSide(1);
-
-    // Flavor along the middle strip — never enough to hide behind.
-    for (let i = 0; i < 8; i++) {
-      const mx = (rand() * 2 - 1) * 20, mz = (rand() * 2 - 1) * (map.halfDepth - 20);
-      if (mapId === 'foundry') addProp(makePipes(rand), mx, mz, 1.2);
-      else if (mapId === 'rooftops') { if (i < 4) addProp(makeCar(rand), mx, mz, 1.6); }
-      else { const { g, r } = makeRock(rand); addProp(g, mx, mz, r * 0.9); }
-    }
-  }
-
-  // --- Exposure sampling: "can the enemy half see this spot at all?" ---
-  const raycaster = new THREE.Raycaster();
-  function samplePoints(sideSign) {
+  // "Can the enemy half see this spot at all?" 20 virtual eyes per side.
+  function samplePoints(sg) {
     const pts = [];
-    for (const fx of [0.12, 0.35, 0.6, 0.85]) {
-      for (const fz of [-0.8, -0.4, 0, 0.4, 0.8]) {
-        const x = sideSign * (map.hideMinX + fx * (map.hideMaxX - map.hideMinX));
-        const z = fz * map.hideDepth;
-        pts.push(new THREE.Vector3(x, getHeight(x, z) + 1.8, z));
-      }
+    for (const fx of [0.12, 0.35, 0.6, 0.85]) for (const fz of [-0.8, -0.4, 0, 0.4, 0.8]) {
+      const p = new THREE.Vector3(sg * lerp(map.hideMinX, map.hideMaxX, fx), 0, fz * map.hideDepth);
+      for (let k = 0; k < 3; k++) resolveCollisions(p, 0.8, getHeight(p.x, p.z)); // an eye buried in a building sees nothing
+      p.y = getHeight(p.x, p.z) + 1.8; pts.push(p);
     }
     return pts;
   }
-  const samples = { '-1': samplePoints(-1), '1': samplePoints(1) };
+  const samples = {};
+  const refreshSamples = () => { samples['-1'] = samplePoints(-1); samples['1'] = samplePoints(1); };
+  refreshSamples();
 
-  const _dir = new THREE.Vector3();
-  function losClear(from, to) {
-    _dir.subVectors(to, from);
-    const dist = _dir.length();
-    if (dist < 2) return true;
-    // Terrain occlusion: march the analytic height field (cheap).
-    const steps = Math.ceil(dist / 4);
-    for (let i = 1; i < steps; i++) {
-      const t = i / steps;
-      const x = from.x + _dir.x * t;
-      const y = from.y + _dir.y * t;
-      const z = from.z + _dir.z * t;
-      if (getHeight(x, z) > y) return false;
-    }
-    // Prop occlusion: raycast against props only.
-    raycaster.set(from, _dir.clone().normalize());
-    raycaster.far = dist - 1.2;
-    return raycaster.intersectObjects(propColliders, false).length === 0;
-  }
-
+  const _h = new THREE.Vector3(), _c = new THREE.Vector3();
   function exposureCount(pos, enemySideSign, headHeight = 1.15) {
-    const eyes = samples[String(enemySideSign)];
-    const head = new THREE.Vector3(pos.x, pos.y + headHeight, pos.z);
-    const chest = new THREE.Vector3(pos.x, pos.y + headHeight * 0.55, pos.z);
+    _h.set(pos.x, pos.y + headHeight, pos.z); _c.set(pos.x, pos.y + headHeight * 0.55, pos.z);
     let count = 0;
-    for (const eye of eyes) {
-      if (losClear(eye, head) || losClear(eye, chest)) count++;
-    }
+    for (const eye of samples[String(enemySideSign)]) if (losClear(eye, _h) || losClear(eye, _c)) count++;
     return count;
   }
 
-  function randomPointOnSide(sideSign, rnd = Math.random) {
-    const x = sideSign * (map.hideMinX + 10 + rnd() * (map.hideMaxX - map.hideMinX - 20));
-    const z = (rnd() * 2 - 1) * (map.hideDepth - 10);
-    const p = new THREE.Vector3(x, getHeight(x, z), z);
-    // Never return a point inside a prop — the bot (and spawns) sit exactly
-    // where they're placed, so shove the point clear of walls/buildings first.
-    resolveCollisions(p, 0.7, p.y);
-    resolveCollisions(p, 0.7, p.y); // second pass in case the push landed in a neighbor
+  function settle(p) {
+    for (let k = 0; k < 4; k++) resolveCollisions(p, 0.7, getHeight(p.x, p.z));
+    p.x = Math.sign(p.x || 1) * clamp(Math.abs(p.x), map.hideMinX, map.hideMaxX); p.z = clamp(p.z, -map.hideDepth, map.hideDepth);
     p.y = getHeight(p.x, p.z);
     return p;
   }
-
-  // Player spawn for the hide phase. Authored levels may pin spawn points
-  // per side (A = negative x, B = positive x); otherwise fall back to the
-  // stock random pick. Authored points are clamped into the hide zone and
-  // shoved out of props, same as random ones.
-  function spawnPointOnSide(sideSign, rnd = Math.random) {
-    const list = level && level.spawns && (sideSign < 0 ? level.spawns.A : level.spawns.B);
-    if (list && list.length) {
-      const sp = list[(rnd() * list.length) | 0];
-      const x = sideSign * THREE.MathUtils.clamp(Math.abs(sp.x), map.hideMinX + 2, map.hideMaxX - 2);
-      const z = THREE.MathUtils.clamp(sp.z, -map.hideDepth + 2, map.hideDepth - 2);
-      const p = new THREE.Vector3(x, getHeight(x, z), z);
-      resolveCollisions(p, 0.7, p.y);
-      resolveCollisions(p, 0.7, p.y);
-      p.y = getHeight(p.x, p.z);
-      return p;
+  function randomPointOnSide(sg, rnd = Math.random) {
+    const p = new THREE.Vector3();
+    for (let k = 0; k < 8; k++) {
+      settle(p.set(sg * lerp(map.hideMinX + 5, map.hideMaxX - 5, rnd()), 0, (rnd() * 2 - 1) * (map.hideDepth - 5)));
+      if (p.y > map.waterY + 0.5 && !blockers.some((b) => overlap(b, p.x, p.z, 0.3) || (b.type === 'bush' && (b.cx - p.x) ** 2 + (b.cz - p.z) ** 2 < 4))) break;
     }
-    return randomPointOnSide(sideSign, rnd);
+    return p;
+  }
+  // Authored levels may pin spawn points per side (A: x < 0, B: x > 0).
+  function spawnPointOnSide(sg, rnd = Math.random) {
+    const list = level && level.spawns && (sg < 0 ? level.spawns.A : level.spawns.B);
+    if (!list || !list.length) return randomPointOnSide(sg, rnd);
+    const sp = list[(rnd() * list.length) | 0];
+    return settle(new THREE.Vector3(sg * Math.abs(sp.x), 0, sp.z));
   }
 
-  // Push out of prop sides — but only when the prop's top is above step height,
-  // so you can walk (or land) on anything at or below your feet.
+  // Penetration of a circle into a blocker's footprint, or null.
+  function overlap(b, x, z, radius) {
+    if (b.obb) {
+      const o = b.obb, dx = x - o.x, dz = z - o.z, lx = dx * o.c - dz * o.s, lz = dx * o.s + dz * o.c;
+      const px = o.hx + radius - Math.abs(lx), pz = o.hz + radius - Math.abs(lz);
+      if (px <= 0 || pz <= 0) return null;
+      const ax = px < pz ? Math.sign(lx) || 1 : 0, az = px < pz ? 0 : Math.sign(lz) || 1;
+      _hit.nx = ax * o.c + az * o.s; _hit.nz = -ax * o.s + az * o.c; _hit.d = Math.min(px, pz);
+      return _hit;
+    }
+    if (!b.r) return null;
+    const dx = x - b.x, dz = z - b.z, d = Math.hypot(dx, dz), min = b.r + radius;
+    if (d >= min) return null;
+    _hit.nx = d > 1e-4 ? dx / d : 1; _hit.nz = d > 1e-4 ? dz / d : 0; _hit.d = min - d;
+    return _hit;
+  }
+
   function resolveCollisions(p, radius = 0.6, feetY = -Infinity) {
-    for (const cc of circles) {
-      if (cc.top !== -Infinity && cc.top <= feetY + 0.6) continue; // walkable from here
-      const dx = p.x - cc.x, dz = p.z - cc.z;
-      const d2 = dx * dx + dz * dz;
-      const min = cc.r + radius;
-      if (d2 < min * min && d2 > 0.0001) {
-        const d = Math.sqrt(d2);
-        p.x = cc.x + (dx / d) * min;
-        p.z = cc.z + (dz / d) * min;
+    for (const b of blockers) {
+      if ((b.x - p.x) ** 2 + (b.z - p.z) ** 2 > (b.rad + 6) ** 2) continue;
+      if (b.top !== -Infinity && b.top <= feetY + STEP_UP) continue;
+      const o = overlap(b, p.x, p.z, radius);
+      if (!o) continue;
+      if (b.solidMesh) { // boulders: climb wherever the face is low enough to step up
+        const y = surfaceOf(b, p.x - o.nx * 0.45, p.z - o.nz * 0.45, Infinity);
+        if (y === null || y <= feetY + STEP_UP) continue;
       }
+      p.x += o.nx * o.d; p.z += o.nz * o.d;
     }
   }
 
-  // Highest surface underfoot at (x, z) that is reachable from feetY —
-  // terrain, or the top of any prop you're over and at/below step height.
+  // Highest surface underfoot that is reachable from feetY.
   function supportHeight(x, z, feetY) {
-    let ground = getHeight(x, z);
-    for (const cc of circles) {
-      if (cc.top === -Infinity || cc.top <= ground) continue;
-      if (cc.top > feetY + 0.6) continue;
-      const dx = x - cc.x, dz = z - cc.z;
-      if (dx * dx + dz * dz < cc.r * cc.r) ground = cc.top;
+    let y = getHeight(x, z);
+    for (const b of blockers) {
+      if (b.top === -Infinity || (b.x - x) ** 2 + (b.z - z) ** 2 > (b.rad + 1) ** 2 || !overlap(b, x, z, 0.05)) continue;
+      if (b.solidMesh) { const t = surfaceOf(b, x, z, Infinity); if (t !== null && t > y && t <= feetY + STEP_UP) y = t; }
+      else if (b.top > y && b.top <= feetY + STEP_UP) y = b.top;
     }
-    return ground;
+    return y;
+  }
+
+  // ---------------- Per-frame: wind, level of detail, shadows ----------------
+  let shadowT = 0;
+  function update(dt, camera) {
+    windTime.value += dt;
+    // Apparent distance: a 9x scope makes a far hillside "near" again.
+    const zoom = Math.tan(camera.fov * Math.PI / 360) / 0.7, p = camera.position;
+    for (const l of lods) { const near = Math.max(0, p.distanceTo(l.c) - l.r) * zoom < (LOW ? 26 : 62); if (l.hi.visible !== near) { l.hi.visible = near; l.lo.visible = !near; } }
+    const reach = LOW ? 48 : 95;
+    for (const g of grass) {
+      const d = Math.max(0, p.distanceTo(g.c) - 14) * zoom;
+      g.im.visible = d < reach;
+      if (g.im.visible) g.im.count = Math.max(1, Math.round(g.n * (1 - sstep(d, reach * 0.35, reach) * 0.92)));
+    }
+    // The map is static, so its shadows are too; this slow refresh only keeps
+    // up with the players. Phones redraw on demand (sun.shadow.needsUpdate).
+    shadowT -= dt;
+    if (shadowT <= 0 && !LOW) { shadowT = 1.5; sun.shadow.needsUpdate = true; }
+  }
+
+  function dispose() {
+    group.traverse((o) => { if (o.isInstancedMesh) o.dispose(); });
+    terrainGeo.dispose(); terrain.material.dispose(); sun.shadow.map?.dispose();
   }
 
   return {
-    group, getHeight, colliders, circles, exposureCount, losClear,
-    randomPointOnSide, spawnPointOnSide, resolveCollisions, supportHeight,
-    sky: cfg.skyHorizon, fogFar: cfg.fogFar,
-    map, // per-world arena geometry — read this, not the MAP constants
-    // Extras for the map editor: it re-registers authored props through
-    // addProp, sculpts `offsets` (then calls updateTerrainRegion), and
-    // needs the raw collections + sample eyes to visualize exposure.
-    propColliders, addProp, samples, cfg, terrain,
-    offsets, offGrid, offsetAt, baseHeight, updateTerrainRegion,
+    group, getHeight, slopeAt, exposureCount, losClear, trace, randomPointOnSide, spawnPointOnSide, resolveCollisions, supportHeight,
+    map, bio, props, blockers, samples, terrain, sun, update, dispose, trample,
+    fog: new THREE.Fog(bio.sky.horizon, bio.fog.near, bio.fog.far), sky: bio.sky.horizon,
+    // Map editor hooks: it owns its prop meshes and re-registers them here.
+    offsets, offGrid, offsetAt, baseHeight, updateTerrainRegion, seat, dress, refreshScenery, refreshSamples,
+    setProps(list) { // [{ data, mesh, r }]
+      blockers.length = 0; placed.length = 0;
+      levelGround(list.map((e) => e.data)); refreshMesh();
+      for (const { data, mesh, r } of list) { seat(mesh, data.type, data.x, data.z, data.rot || 0, data.scale || 1); register(mesh, data.type, r); placed.push(data); }
+      litter(); refreshSamples(); sun.shadow.needsUpdate = true;
+    },
   };
 }

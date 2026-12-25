@@ -1,4 +1,4 @@
-// Menu wiring: VS Bot starts immediately; Host/Join pair up through the
+// Menu wiring. Bot matches start immediately; host/join pair up through the
 // WebSocket relay, then the host's seed + settings are shared so both players
 // generate the identical map.
 
@@ -6,14 +6,10 @@ import * as THREE from 'three';
 import { Game } from './game.js';
 import { Net } from './net.js';
 import { buildSoldier, GUNS, CHAR_COLORS } from './soldier.js';
-import { preloadRigged, riggedReady, buildRigged, preloadGuns, riggedHasClip } from './rigged.js';
+import { riggedReady, buildRigged, riggedHasClip, loadCharacter, loadGun, gunsReady } from './rigged.js';
 import { preloadPropModels } from './props-catalog.js';
 import { preloadTerrainTextures } from './terrain-textures.js';
 
-preloadRigged();     // start fetching the ghillie character immediately
-preloadGuns();       // and all nine rifles
-preloadPropModels(); // and the environment prop models
-preloadTerrainTextures(); // and the hand-painted ground tiles
 
 const $ = (id) => document.getElementById(id);
 let game = null;
@@ -27,82 +23,57 @@ let gunIdx = store.get('tms_gun', GUNS.length);
 let charIdx = store.get('tms_char', CHAR_COLORS.length);
 const myLoadout = () => ({ gun: GUNS[gunIdx].id, charColor: CHAR_COLORS[charIdx].id });
 
-// ---------------- Fixed 1600x900 stage, scaled to fit the viewport ----------------
-const stage = $('stage');
-function fitStage() {
-  const s = Math.min(window.innerWidth / 1600, window.innerHeight / 900);
-  stage.style.transform = `translate(-50%, -50%) scale(${s})`;
-}
-window.addEventListener('resize', fitStage);
-fitStage();
+// ---------------- Match settings ----------------
+const pref = (k, d) => { try { return localStorage.getItem(k) || d; } catch (e) { return d; } };
+const STOCK = { canyon: 'Canyon', foundry: 'Foundry', rooftops: 'Rooftops', quarry: 'Quarry' };
+let curMap = pref('tms_map', 'canyon'), curScore = pref('tms_score', '3'), curDiff = pref('tms_diff', 'normal');
+const customMaps = new Map(); // value -> { source: 'ls'|'url', key, name }
 
-// ---------------- Map / rounds settings (duplicated across the bot + friend
-// panels; kept in sync and persisted) ----------------
-const MAP_OPTS = [
-  { v: 'canyon', t: 'Canyon' }, { v: 'foundry', t: 'Foundry' },
-  { v: 'rooftops', t: 'Rooftops' }, { v: 'quarry', t: 'Quarry' },
-];
-const SCORE_OPTS = [
-  { v: '3', t: '3 rounds' }, { v: '5', t: '5 rounds' },
-  { v: '10', t: '10 rounds' }, { v: '33', t: '33 rounds' },
-];
-let curMap = (() => { try { return localStorage.getItem('tms_map') || 'canyon'; } catch (e) { return 'canyon'; } })();
-let curScore = (() => { try { return localStorage.getItem('tms_score') || '3'; } catch (e) { return '3'; } })();
-const mapSelects = Array.from(document.querySelectorAll('.selMap'));
-const scoreSelects = Array.from(document.querySelectorAll('.selScore'));
-function fillSelect(sel, opts, val) {
-  sel.innerHTML = opts.map((o) => `<option value="${o.v}">${o.t}</option>`).join('');
-  sel.value = val;
+function segmented(id, opts, get, set) {
+  const el = $(id);
+  const draw = () => { for (const b of el.children) { b.classList.toggle('on', b.value === get()); b.setAttribute('aria-pressed', b.value === get()); } };
+  for (const [v, t] of opts) { const b = document.createElement('button'); b.type = 'button'; b.value = v; b.textContent = t; b.onclick = () => { set(v); draw(); }; el.append(b); }
+  draw();
 }
-scoreSelects.forEach((sel) => {
-  fillSelect(sel, SCORE_OPTS, curScore);
-  sel.onchange = () => { curScore = sel.value; scoreSelects.forEach((s) => { s.value = curScore; }); store.set('tms_score', curScore); };
-});
+segmented('segScore', [['3', '3'], ['5', '5'], ['10', '10'], ['33', '33']], () => curScore, (v) => store.set('tms_score', curScore = v));
+segmented('segDiff', [['easy', 'Easy'], ['normal', 'Normal'], ['hard', 'Hard']], () => curDiff, (v) => store.set('tms_diff', curDiff = v));
 const getRounds = () => parseInt(curScore, 10);
+const art = (id) => `url("./assets/maps/${STOCK[id] ? id : 'canyon'}.jpg")`;
 
-// ---------------- Custom maps (authored in the map editor, /editor/) ----------------
-// Two sources: the editor's library in localStorage (same origin), and
-// level files committed to public/maps/ (listed by server.js at /api/maps;
-// on static hosting that endpoint is absent and localStorage maps still work).
-const customMaps = new Map(); // select value -> { source: 'ls'|'url', key }
-
-function rebuildMapSelects() {
-  for (const sel of mapSelects) {
-    fillSelect(sel, MAP_OPTS, null);
-    if (customMaps.size) {
-      const og = document.createElement('optgroup');
-      og.label = 'CUSTOM MAPS';
-      for (const [val, info] of customMaps) og.appendChild(new Option(info.name, val));
-      sel.appendChild(og);
-    }
-    sel.value = curMap;
-    if (!sel.value) { curMap = 'canyon'; sel.value = curMap; }
-    sel.onchange = () => { curMap = sel.value; mapSelects.forEach((s) => { s.value = curMap; }); store.set('tms_map', curMap); };
-  }
+function drawMaps() {
+  if (!STOCK[curMap] && !customMaps.has(curMap)) curMap = 'canyon';
+  const custom = customMaps.has(curMap);
+  $('mapCards').replaceChildren(...Object.entries(STOCK).map(([id, name]) => {
+    const b = document.createElement('button');
+    b.className = 'mapcard' + (id === curMap ? ' on' : ''); b.style.backgroundImage = art(id);
+    b.setAttribute('aria-pressed', id === curMap);
+    b.append(Object.assign(document.createElement('span'), { textContent: name }));
+    b.onclick = () => pickMap(id);
+    return b;
+  }));
+  const sel = $('selCustom');
+  sel.classList.toggle('hidden', !customMaps.size); sel.classList.toggle('on', custom);
+  sel.replaceChildren(new Option('Your custom maps…', ''), ...[...customMaps].map(([v, m]) => new Option(m.name, v)));
+  sel.value = custom ? curMap : '';
+  $('backdrop').style.backgroundImage = art(custom ? customMaps.get(curMap).biome : curMap);
 }
+function pickMap(v) { curMap = v; store.set('tms_map', v); drawMaps(); }
+$('selCustom').onchange = (e) => { if (e.target.value) pickMap(e.target.value); };
 
+// Custom maps come from the editor's library on this device and from files
+// committed to public/maps/ (api/maps is a live listing or a static file).
 async function refreshCustomMaps() {
-  customMaps.clear();
+  const saved = curMap;
   try {
-    const idx = JSON.parse(localStorage.getItem('tms.levels.index') || '[]');
-    for (const m of idx) {
-      customMaps.set('custom-ls:' + m.id, { source: 'ls', key: 'tms.level.' + m.id, name: '✎ ' + m.name });
-    }
+    for (const m of JSON.parse(localStorage.getItem('tms.levels.index') || '[]')) customMaps.set('custom-ls:' + m.id, { source: 'ls', key: 'tms.level.' + m.id, name: m.name, biome: m.biome });
   } catch (e) { /* private mode */ }
   try {
     const res = await fetch('api/maps');
-    if (res.ok) {
-      for (const f of await res.json()) {
-        const val = 'custom-file:' + f;
-        if (!customMaps.has(val)) {
-          customMaps.set(val, { source: 'url', key: 'maps/' + f, name: '📁 ' + f.replace(/\.json$/, '') });
-        }
-      }
-    }
-  } catch (e) { /* static hosting */ }
-  rebuildMapSelects();
+    if (res.ok) for (const f of await res.json()) customMaps.set('custom-file:' + f, { source: 'url', key: 'maps/' + f, name: f.replace(/\.json$/, '').replace(/-/g, ' ') });
+  } catch (e) { /* offline */ }
+  curMap = saved; drawMaps();
 }
-rebuildMapSelects();
+{ const saved = curMap; drawMaps(); curMap = saved; }
 refreshCustomMaps();
 
 // Resolve the dropdown choice into { map, seed, level }. Stock maps roll a
@@ -110,7 +81,7 @@ refreshCustomMaps();
 // terrain is exactly what the author saw in the editor.
 async function resolveMapChoice() {
   const info = customMaps.get(curMap);
-  if (!info) return { map: curMap, seed: (Math.random() * 1e9) | 0, level: null };
+  if (!info) return { map: STOCK[curMap] ? curMap : 'canyon', seed: (Math.random() * 1e9) | 0, level: null };
   let level = null;
   try {
     level = info.source === 'ls'
@@ -132,26 +103,33 @@ const pvCamera = new THREE.PerspectiveCamera(32, 1, 0.1, 20);
 pvCamera.position.set(0, 1.55, 4.3);
 pvCamera.lookAt(0, 1.05, 0);
 pvScene.add(new THREE.HemisphereLight(0xd8e8ff, 0x44502f, 1.2));
-const pvSun = new THREE.DirectionalLight(0xfff0d0, 2.0);
-pvSun.position.set(2, 4, 3);
+const pvSun = new THREE.DirectionalLight(0xfff0d0, 2.6);
+pvSun.position.set(-3, 4, 4);
+const pvRim = new THREE.DirectionalLight(0xffb35c, 2.4);
+pvRim.position.set(4, 3, -4);
+pvScene.add(pvRim);
 pvScene.add(pvSun);
 const pvHolder = new THREE.Group();
 pvHolder.rotation.y = Math.PI; // start facing the camera
 pvScene.add(pvHolder);
-const pvPedestal = new THREE.Mesh(
-  new THREE.CylinderGeometry(0.85, 0.95, 0.08, 32),
-  new THREE.MeshLambertMaterial({ color: 0x2c352a })
-);
-pvPedestal.position.y = -0.04;
-pvScene.add(pvPedestal);
+const pvShadow = new THREE.Mesh(new THREE.CircleGeometry(0.9, 40).rotateX(-Math.PI / 2), new THREE.ShaderMaterial({
+  transparent: true, depthWrite: false, vertexShader: 'varying vec2 v; void main(){ v = uv - .5; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }',
+  fragmentShader: 'varying vec2 v; void main(){ gl_FragColor = vec4(0., 0., 0., .62 * smoothstep(.5, .08, length(v))); }',
+}));
+pvScene.add(pvShadow);
 
-let pvRig = null;
-function refreshPreview() {
-  while (pvHolder.children.length) {
-    const c = pvHolder.children[0];
-    pvHolder.remove(c);
-    c.traverse((o) => { if (o.isMesh) { o.geometry.dispose(); if (o.material.dispose) o.material.dispose(); } });
-  }
+let pvRig = null, pvTicket = 0;
+async function refreshPreview() {
+  const ticket = ++pvTicket;
+  $('gunName').textContent = GUNS[gunIdx].name.toLowerCase();
+  $('gunDesc').textContent = GUNS[gunIdx].desc;
+  $('charName').textContent = CHAR_COLORS[charIdx].name.toLowerCase();
+  $('charDesc').textContent = CHAR_COLORS[charIdx].desc;
+  store.set('tms_gun', gunIdx);
+  store.set('tms_char', charIdx);
+  await Promise.all([loadCharacter(CHAR_COLORS[charIdx].id), loadGun(GUNS[gunIdx].id)]);
+  if (ticket !== pvTicket) return; // a newer pick is already loading
+  pvHolder.clear(); // models share geometry with the match, so nothing to free
   pvRig = null;
   if (riggedReady()) {
     // Use the relaxed idle pose for the menu when the character has it.
@@ -159,28 +137,24 @@ function refreshPreview() {
     const displayClip = riggedHasClip(charId, 'menu_idle') ? 'menu_idle' : null;
     pvRig = buildRigged('stand', GUNS[gunIdx].id, charId, { displayClip });
     pvHolder.add(pvRig.group);
-    window.__pvRig = pvRig; // debug/tuning handle
   } else {
     const { group } = buildSoldier(CHAR_COLORS[charIdx].color, 'stand', GUNS[gunIdx].id);
     pvHolder.add(group);
   }
-  $('gunName').textContent = GUNS[gunIdx].name;
-  $('gunDesc').textContent = GUNS[gunIdx].desc;
-  $('charName').textContent = CHAR_COLORS[charIdx].name;
-  $('charDesc').textContent = CHAR_COLORS[charIdx].desc;
-  store.set('tms_gun', gunIdx);
-  store.set('tms_char', charIdx);
 }
 
 const pvClock = new THREE.Clock();
+let pvW = 0, pvH = 0;
 function previewLoop() {
   requestAnimationFrame(previewLoop);
   const dt = pvClock.getDelta();
   if ($('menu').classList.contains('hidden')) return;
   const w = previewCanvas.clientWidth || 300, h = previewCanvas.clientHeight || 280;
-  if (previewCanvas.width !== w * pvRenderer.getPixelRatio()) {
+  if (pvW !== w || pvH !== h) {
+    pvW = w; pvH = h;
     pvRenderer.setSize(w, h, false);
     pvCamera.aspect = w / h;
+    pvCamera.fov = w / h < 0.72 ? 32 * 0.72 / (w / h) : 32;
     pvCamera.updateProjectionMatrix();
   }
   pvHolder.rotation.y = Math.PI; // face the camera, no spin
@@ -199,18 +173,44 @@ window.addEventListener('keydown', (e) => {
   if (e.key === 'ArrowLeft') stepChar(-1);
   else if (e.key === 'ArrowRight') stepChar(1);
 });
-refreshPreview();
 previewLoop();
-// swap the preview to the real character + rifles once loaded
-Promise.all([preloadRigged(), preloadGuns()]).then(refreshPreview);
+refreshPreview().then(() => { preloadPropModels(); preloadTerrainTextures(); }); // warm the match assets behind the menu
 
+const TIPS = [
+  'Lower on the cover meter is better, until it turns red.',
+  'Bullets go straight through trees and bushes. Rock and steel stop them.',
+  'A steady breath lasts under two seconds. Line up first, then hold it.',
+  'Missing gives you away. The muzzle flash is visible across the valley.',
+  'Every scope glints now and then. Watch the hillside, not one spot.',
+];
 async function startGame(opts) {
+  const id = STOCK[opts.map] ? opts.map : 'canyon', foe = opts.enemyLoadout ||= {
+    gun: GUNS[(Math.random() * GUNS.length) | 0].id, color: CHAR_COLORS[(Math.random() * CHAR_COLORS.length) | 0].id,
+  };
+  // Hold the other player's messages until the match exists to receive them.
+  const early = [];
+  if (opts.net) opts.net.onMessage = (d) => early.push(d);
   $('menu').classList.add('hidden');
-  // world build needs prop models + ground textures (usually instant)
-  await Promise.all([preloadPropModels(), preloadTerrainTextures()]);
-  game = new Game(opts);
+  $('loadArt').style.backgroundImage = art(id);
+  $('loadName').textContent = opts.level?.name || STOCK[id];
+  $('loadTip').textContent = TIPS[(Math.random() * TIPS.length) | 0];
+  $('loadFill').style.width = '6%';
+  $('loading').classList.remove('hidden');
+  const jobs = [preloadPropModels(), preloadTerrainTextures(), loadCharacter(opts.charColor), loadGun(opts.gun), loadCharacter(foe.color), loadGun(foe.gun)];
+  let done = 0;
+  await Promise.all(jobs.map((j) => j.then(() => { $('loadFill').style.width = `${6 + (++done / jobs.length) * 84}%`; })));
+  await new Promise((r) => setTimeout(r, 60)); // let the full bar paint before the build blocks
+  try { game = new Game(opts); } catch (e) {
+    console.error(e);
+    $('loadTip').textContent = 'The match could not start. Your browser may not support WebGL 2.';
+    return;
+  }
+  for (const d of early) game.onNetMessage(d);
   window.__game = game; // debug/testing handle
+  $('loading').classList.add('hidden');
 }
+
+const OFFLINE = 'Friend matches need the desktop version: run npm start and open the address it prints.';
 
 function setStatus(text, isError = false) {
   const el = $('netStatus');
@@ -218,32 +218,26 @@ function setStatus(text, isError = false) {
   el.classList.toggle('err', isError);
 }
 
-// ---------------- Mode panels: clicking a mode expands its settings ----------------
-function setActiveMode(mode) {
-  const isFriend = mode === 'friend', isBot = mode === 'bot';
-  $('btnFriend').classList.toggle('active', isFriend);
-  $('btnBotToggle').classList.toggle('active', isBot);
-  $('panelFriend').classList.toggle('hidden', !isFriend);
-  $('panelBot').classList.toggle('hidden', !isBot);
+// ---------------- Bot / friend tabs ----------------
+function setMode(friend) {
+  $('tabFriend').classList.toggle('on', friend); $('tabBot').classList.toggle('on', !friend);
+  $('panelFriend').classList.toggle('hidden', !friend); $('panelBot').classList.toggle('hidden', friend);
+  $('diffField').classList.toggle('hidden', friend);
   setStatus('');
 }
-let openMode = null;
-const toggleMode = (mode) => () => { openMode = openMode === mode ? null : mode; setActiveMode(openMode); };
-$('btnFriend').onclick = toggleMode('friend');
-$('btnBotToggle').onclick = toggleMode('bot');
-$('btnMapMaker').onclick = () => { location.href = 'editor/'; };
+$('tabBot').onclick = () => setMode(false);
+$('tabFriend').onclick = () => setMode(true);
 
 // ---------------- Start a bot match ----------------
 $('btnBotStart').onclick = async () => {
   const choice = await resolveMapChoice();
   if (!choice) return;
-  await Promise.all([preloadRigged(), preloadGuns()]); // usually instant
   startGame({
     mode: 'bot',
     role: 'A',
     seed: choice.seed,
     scoreToWin: getRounds(),
-    difficulty: $('selDiff').value,
+    difficulty: curDiff,
     map: choice.map,
     level: choice.level,
     ...myLoadout(),
@@ -253,16 +247,17 @@ $('btnBotStart').onclick = async () => {
 // ---------------- Host / join a friend match ----------------
 $('btnHost').onclick = async () => {
   const net = new Net();
-  setStatus('Connecting…');
-  try { await net.connect(); } catch (e) { setStatus(e.message + ' Is the server running with `ws` installed?', true); return; }
+  setStatus('Connecting');
+  try { await net.connect(); } catch (err) { setStatus(OFFLINE, true); return; }
 
   const scoreToWin = getRounds();
 
   net.onControl = async (msg) => {
     if (msg.t === 'created') {
       $('hostInfo').classList.remove('hidden');
+      $('friendMain').classList.add('hidden');
       $('roomCode').textContent = msg.code;
-      setStatus('Waiting for your friend to join…');
+      setStatus('Waiting for your friend to join');
     } else if (msg.t === 'paired') {
       const choice = await resolveMapChoice();
       if (!choice) { net.close(); return; }
@@ -286,20 +281,22 @@ $('btnHost').onclick = async () => {
   $('btnCancelHost').onclick = () => {
     net.close();
     $('hostInfo').classList.add('hidden');
+    $('friendMain').classList.remove('hidden');
     setStatus('');
   };
 };
 
-$('btnJoin').onclick = async () => {
+$('joinForm').onsubmit = async (e) => {
+  e.preventDefault();
   const code = $('joinCode').value.trim().toUpperCase();
   if (code.length !== 4) { setStatus('Enter the 4-letter room code.', true); return; }
   const net = new Net();
-  setStatus('Connecting…');
-  try { await net.connect(); } catch (e) { setStatus(e.message + ' Is the server running with `ws` installed?', true); return; }
+  setStatus('Connecting');
+  try { await net.connect(); } catch (err) { setStatus(OFFLINE, true); return; }
 
   net.onControl = (msg) => {
     if (msg.t === 'joinfail') setStatus(msg.reason, true);
-    else if (msg.t === 'paired') setStatus('Connected! Waiting for host…');
+    else if (msg.t === 'paired') setStatus('Connected. Waiting for the host.');
     else if (msg.t === 'peerleft' && game) game.peerLeft();
   };
   // The first in-game message is the host's start config.

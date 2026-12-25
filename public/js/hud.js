@@ -1,0 +1,127 @@
+// In-match interface: score, compass, cover meter, scope, and touch controls.
+const $ = (id) => document.getElementById(id);
+export const isTouch = matchMedia('(pointer: coarse)').matches;
+if (isTouch) document.body.classList.add('touch');
+
+const key = (k, label) => `<span><kbd>${k}</kbd>${label}</span>`;
+const HINTS = {
+  hide: key('WASD', 'Move') + key('Shift', 'Run') + key('Space', 'Jump') + key('Q', 'Stance') + key('E', 'Lock in'),
+  snipe: key('Right mouse', 'Scope') + key('Wheel', 'Zoom') + key('Shift', 'Hold breath') + key('Left mouse', 'Fire'),
+};
+
+// Fewer eyes on you is better, but at least two must be able to find you.
+export function coverRating(n, min) {
+  if (n < min) return ['Too hidden', 'Nobody could find you here. Show a sliver.', '#ff7d69'];
+  if (n <= 6) return ['Great spot', 'Hard to see, still legal.', '#b3dc7d'];
+  if (n <= 12) return ['Decent spot', 'Visible from parts of the far side.', '#f0cd6b'];
+  return ['Wide open', 'Most of the far side can see you.', '#f0a35c'];
+}
+
+export class Hud {
+  constructor({ scoreToWin, foe, rifle }) {
+    this.max = scoreToWin; this.last = {};
+    $('foeName').textContent = foe;
+    $('rifleName').textContent = rifle.toLowerCase();
+    this.cx = $('compass').getContext('2d');
+    $('hud').classList.remove('hidden');
+    let r = '';
+    const line = (x1, y1, x2, y2, w) => { r += `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke-width="${w}"/>`; };
+    for (const [a, b] of [[-98, -34], [34, 98]]) { line(a, 0, b, 0, 5); if (b > 0) line(0, a, 0, b, 5); }
+    line(-34, 0, -3, 0, 1.3); line(3, 0, 34, 0, 1.3); line(0, -98, 0, -3, 1.3); line(0, 3, 0, 34, 1.3);
+    for (let i = 1; i <= 4; i++) { const d = i * 7, h = i % 2 ? 1.6 : 2.8; line(-d, -h, -d, h, 1.3); line(d, -h, d, h, 1.3); line(-h, d, h, d, 1.3); }
+    $('reticle').innerHTML = r + '<circle class="dot" r=".9"/>';
+  }
+  // Only touch the DOM when something actually changed.
+  set(id, prop, v) { const k = id + prop; if (this.last[k] === v) return; this.last[k] = v; if (prop === 'text') $(id).textContent = v; else if (prop === 'html') $(id).innerHTML = v; else if (prop === 'show') $(id).classList.toggle('hidden', !v); else $(id).style[prop] = v; }
+
+  score(me, foe) {
+    for (const [id, n] of [['pipsMe', me], ['pipsFoe', foe]]) $(id).innerHTML = this.max <= 5 ? Array.from({ length: this.max }, (_, i) => `<i class="${i < n ? 'won' : ''}"></i>`).join('') : String(n);
+  }
+
+  banner(main, sub, seconds, tone = '') {
+    const b = $('bannerBox');
+    $('banner').textContent = main; $('subBanner').textContent = sub || '';
+    b.className = ''; void b.offsetWidth; b.className = 'on ' + tone;
+    clearTimeout(this.to); this.to = setTimeout(() => b.classList.remove('on'), seconds * 1000);
+  }
+
+  phase(name, seconds, hints) {
+    this.set('phaseName', 'text', name);
+    const t = Math.max(0, Math.ceil(seconds));
+    this.set('timer', 'text', name === 'Round over' ? '–' : t < 60 ? String(t) : `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`);
+    $('clock').classList.toggle('urgent', t <= 10 && (name === 'Hide' || name === 'Hunt'));
+    this.set('hint', 'html', HINTS[hints] || '');
+  }
+
+  cover(show, n, min, stance) {
+    this.set('cover', 'show', show); if (!show) return;
+    const [w, note, col] = coverRating(n, min);
+    this.set('coverWord', 'text', w); this.set('coverWord', 'color', col); this.set('coverNote', 'text', note); this.set('stance', 'text', stance);
+    this.set('coverMark', 'left', `${Math.min(100, n * 5)}%`);
+  }
+
+  rifle(show, bolt) {
+    this.set('rifle', 'show', show); if (!show) return;
+    this.set('boltFill', 'width', `${Math.round(bolt * 100)}%`); this.set('boltWord', 'text', bolt >= 1 ? 'Round chambered' : 'Cycling the bolt');
+  }
+
+  // Heading strip. yaw 0 faces north (-z); foe is the enemy's relative bearing.
+  compass(yaw, foe) {
+    const c = this.cx, W = 720, H = 76, head = ((-yaw * 180 / Math.PI) % 360 + 360) % 360, px = W / 120;
+    c.clearRect(0, 0, W, H); c.textAlign = 'center'; c.lineWidth = 3; c.shadowColor = 'rgba(0,0,0,.8)'; c.shadowBlur = 6;
+    for (let d = Math.floor((head - 62) / 15) * 15; d <= head + 62; d += 15) {
+      const x = W / 2 + (d - head) * px, a = Math.max(0, 1 - Math.abs(x - W / 2) / (W / 2)), n = ((d % 360) + 360) % 360, card = { 0: 'N', 90: 'E', 180: 'S', 270: 'W' }[n];
+      c.globalAlpha = Math.min(1, a * 1.8); c.strokeStyle = c.fillStyle = card ? '#ffc566' : '#efe9da';
+      c.beginPath(); c.moveTo(x, 0); c.lineTo(x, n % 45 ? 12 : 20); c.stroke();
+      if (n % 45 === 0) { c.font = `600 ${card ? 32 : 24}px Oswald, sans-serif`; c.fillText(card || { 45: 'NE', 135: 'SE', 225: 'SW', 315: 'NW' }[n], x, 52); }
+    }
+    c.globalAlpha = 1; c.fillStyle = '#efe9da'; c.beginPath(); c.moveTo(W / 2 - 9, 74); c.lineTo(W / 2 + 9, 74); c.lineTo(W / 2, 60); c.fill();
+    if (foe !== null) {
+      const f = ((foe + 180) % 360 + 360) % 360 - 180, x = Math.max(16, Math.min(W - 16, W / 2 + f * px));
+      c.fillStyle = '#ff6a54'; c.beginPath(); c.moveTo(x - 13, 0); c.lineTo(x + 13, 0); c.lineTo(x, 22); c.fill();
+    }
+  }
+
+  scope(on, { zoom, range, breath } = {}) {
+    this.set('scope', 'show', on); $('hud').classList.toggle('scoped', on); if (!on) return;
+    this.set('zoomLabel', 'text', zoom); this.set('rangeLabel', 'text', range ? `${Math.round(range)} m` : '— m');
+    this.set('breathFill', 'width', `${Math.round(breath * 100)}%`); $('breath').classList.toggle('low', breath < 0.35);
+  }
+  hit() { const h = $('hitmark'); h.classList.remove('on'); void h.offsetWidth; h.classList.add('on'); }
+  hurt() { const f = $('damageFlash'); f.style.transition = 'none'; f.style.opacity = 0.85; requestAnimationFrame(() => { f.style.transition = 'opacity 1.4s'; f.style.opacity = 0; }); }
+}
+
+// Left thumb moves, right thumb looks, buttons do the rest.
+export function bindTouch(game, canvas) {
+  const stick = $('stick'), nub = stick.firstElementChild;
+  $('touch').classList.remove('hidden');
+  let moveId = null, lookId = null, ox = 0, oy = 0, lx = 0, ly = 0;
+  const home = () => { Object.assign(stick.style, { left: '', top: '' }); stick.style.left = '96px'; stick.style.top = `${innerHeight - 104}px`; nub.style.transform = ''; stick.style.opacity = ''; };
+  home(); addEventListener('resize', home);
+  const down = (e) => {
+    if (e.pointerType === 'mouse') return;
+    e.preventDefault(); canvas.setPointerCapture(e.pointerId);
+    if (moveId === null && e.clientX < innerWidth * 0.42 && game.phase === 'hide' && !game.me.locked) { moveId = e.pointerId; ox = e.clientX; oy = e.clientY; stick.style.left = ox + 'px'; stick.style.top = oy + 'px'; stick.style.opacity = 1; }
+    else if (lookId === null) { lookId = e.pointerId; lx = e.clientX; ly = e.clientY; }
+  };
+  const move = (e) => {
+    if (e.pointerId === moveId) {
+      let x = (e.clientX - ox) / 52, y = (e.clientY - oy) / 52; const m = Math.hypot(x, y); if (m > 1) { x /= m; y /= m; }
+      nub.style.transform = `translate(${x * 38}px, ${y * 38}px)`; game.stick = { x, y: -y, run: m > 1.45 };
+    } else if (e.pointerId === lookId) { game.look((e.clientX - lx) * 2.1, (e.clientY - ly) * 2.1); lx = e.clientX; ly = e.clientY; }
+  };
+  const up = (e) => { if (e.pointerId === moveId) { moveId = null; game.stick = null; home(); } if (e.pointerId === lookId) lookId = null; };
+  canvas.addEventListener('pointerdown', down); canvas.addEventListener('pointermove', move); canvas.addEventListener('pointerup', up); canvas.addEventListener('pointercancel', up);
+  for (const b of document.querySelectorAll('#touch .tb')) {
+    b.onpointerdown = (e) => { e.preventDefault(); b.setPointerCapture(e.pointerId); game.touchAct(b.dataset.act, true, b); };
+    b.onpointerup = b.onpointercancel = () => game.touchAct(b.dataset.act, false, b);
+  }
+  $('btnPause').onclick = () => game.setPaused(true);
+}
+export function touchPhase(phase, locked) {
+  if (!isTouch) return;
+  const hide = phase === 'hide' && !locked, snipe = phase === 'snipe';
+  document.querySelectorAll('.hide-phase').forEach((b) => b.classList.toggle('hidden', !hide));
+  document.querySelectorAll('.snipe-phase').forEach((b) => b.classList.toggle('hidden', !snipe));
+  $('stick').classList.toggle('hidden', !hide);
+}
