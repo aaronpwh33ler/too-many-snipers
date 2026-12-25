@@ -43,7 +43,10 @@ npm start     # then open http://localhost:8080
 ```
 
 `Vs bot` works even without `npm install`, and on phones (touch controls appear
-automatically). Multiplayer needs the `ws` package and this server.
+automatically). Friend matches work from any
+host: with this server they use its WebSocket relay (needs `ws`); on static hosting
+such as GitHub Pages the browsers connect directly over WebRTC, introduced by the
+public PeerJS service.
 
 ⚠️ Do **not** open `public/index.html` directly (`file://`) — browsers block ES
 modules that way. It must be served, hence the launcher.
@@ -75,7 +78,7 @@ bundler, no npm dependencies beyond `ws`.
 | `public/js/soldier.js` | Low-poly character mannequin + rifle models. Pose height reference table. Gun & color catalogs. |
 | `public/js/bot.js` | The AI opponent: scan → detect → aim → fire, with difficulty presets. |
 | `public/js/rng.js` | `mulberry32` seeded PRNG + value-noise `fbm`. The source of all determinism. |
-| `public/js/net.js` | Thin WebSocket client wrapper. |
+| `public/js/net.js` | Two-player link: WebSocket relay or direct WebRTC. |
 | `public/js/audio.js` | All SFX synthesized at runtime via WebAudio — no audio assets. |
 | `public/lib/three.module.js` | Three.js r160, vendored. |
 
@@ -359,9 +362,10 @@ untouched.
 |---|---|---|
 | `start` | `seed, scoreToWin, map, level, gun, color` | Host → guest: build the same world & loadout. |
 | `loadout` | `gun, color` | Cosmetic sync. |
-| `lock` | `x, z, pose` | Where/how the sender locked in. |
+| `lock` | `round, x, z, pose` | Where/how the sender locked in. |
 | `aim` | `yaw, pitch` | Streamed aim (~8 Hz), smoothed on receive. |
-| `fire` | `hit, dx, dy, dz` | Shot fired; `hit` decides if you died. |
+| `draw` | `round` | Host: time ran out, nobody scores. |
+| `fire` | `round, hit, dx, dy, dz` | Shot fired; `hit` decides if you died. |
 | `glint` | — | Sender's scope glinted; shown if you have LOS. |
 | `rematch` | — | Rematch request handshake. |
 

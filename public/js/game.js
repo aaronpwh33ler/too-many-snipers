@@ -415,6 +415,8 @@ export class Game {
     this.me.yaw = Math.atan2(this.sideSign, 0); // face the enemy half
     this.me.pitch = 0;
 
+    if (this.earlyLock) { const d = this.earlyLock; this.earlyLock = null; this.onNetMessage(d); }
+
     if (this.bot) {
       this.bot.reset();
       const spot = this.bot.pickSpot();
@@ -438,7 +440,7 @@ export class Game {
     this.me.locked = true;
     this.me.forcedExposed = forced && this.playerExposure < MIN_EXPOSURE;
     sfx.lockIn();
-    if (this.net) this.net.send({ t: 'lock', x: this.me.feet.x, z: this.me.feet.z, pose: this.myPose });
+    if (this.net) this.net.send({ t: 'lock', round: this.round, x: this.me.feet.x, z: this.me.feet.z, pose: this.myPose });
     if (this.bot) this.botLockT = Math.min(this.botLockT, 1.5);
     this.banner('Locked in', this.me.forcedExposed ? 'Illegal cover: your scope will glint twice as often' : 'Waiting for the enemy', 2.2);
   }
@@ -551,6 +553,8 @@ export class Game {
     if (this.phase === 'roundEnd' || this.phase === 'matchEnd') return;
     this.phase = 'roundEnd';
     this.phaseT = ROUND_END_TIME;
+    this.roundResult = iWon;
+    if (iWon === 'draw' && this.net && this.opts.role === 'A') this.net.send({ t: 'draw', round: this.round });
     if (iWon === 'draw') {
       this.banner('Stalemate', 'Nobody landed a shot', 3);
       this.updateScoreHUD();
@@ -642,7 +646,7 @@ export class Game {
     this.spawnSprite(this.glintTexture, muzzlePos, 0.8, 0.07);
 
     if (this.net) {
-      this.net.send({ t: 'fire', hit: hitEnemy, dx: dir.x, dy: dir.y, dz: dir.z });
+      this.net.send({ t: 'fire', round: this.round, hit: hitEnemy, dx: dir.x, dy: dir.y, dz: dir.z });
     }
     if (this.bot) this.bot.onPlayerShot(!hitEnemy);
     this.stats.shots++;
@@ -697,6 +701,8 @@ export class Game {
   onNetMessage(d) {
     switch (d.t) {
       case 'lock': {
+        // Clocks drift: a quick friend can lock in before our round starts.
+        if (d.round > this.round) { this.earlyLock = d; break; }
         this.enemy.pos.set(d.x, this.world.getHeight(d.x, d.z), d.z);
         this.setEnemyPose(d.pose || 'crouch');
         this.enemy.locked = true;
@@ -707,10 +713,23 @@ export class Game {
         this.enemy.netPitch = d.pitch;
         break;
       case 'fire': {
+        if (d.round !== undefined && d.round !== this.round) break;
+        if (d.hit && this.phase === 'roundEnd') {
+          // Both shots landed within the network delay. The host keeps the round.
+          if (this.roundResult !== false && this.opts.role === 'B') {
+            if (this.roundResult === true) this.score.me--;
+            this.score.foe++; this.roundResult = false; this.updateScoreHUD();
+            this.hud.hurt(); this.banner('Traded shots', 'Theirs landed first', 3, 'bad');
+          } else if (this.roundResult === 'draw') { this.score.foe++; this.roundResult = false; this.updateScoreHUD(); }
+          break;
+        }
         const dir = new THREE.Vector3(d.dx, d.dy, d.dz);
         this.enemyFired(d.hit, d.hit ? null : dir);
         break;
       }
+      case 'draw':
+        if (d.round === this.round) this.endRound('draw');
+        break;
       case 'glint':
         this.showEnemyGlint();
         break;
@@ -744,7 +763,7 @@ export class Game {
   animate() {
     if (this.destroyed) return;
     requestAnimationFrame(this.animate);
-    const raw = this.clock.getDelta(), dt = Math.min(raw, 0.05);
+    const raw = this.clock.getDelta(), dt = Math.min(raw, this.net ? 0.25 : 0.05); // a slow device must not fall behind its opponent
     this.tuneResolution(raw);
     if (!this.paused) this.update(dt);
     this.render(dt);
@@ -874,7 +893,8 @@ export class Game {
     this.me.eyeH += (POSE_HEIGHTS[this.myPose].eye - this.me.eyeH) * Math.min(1, dt * 5);
 
     this.phaseT -= dt;
-    if (this.phaseT <= 0) { this.endRound('draw'); return; }
+    // The host calls time, so both screens agree a round was a draw.
+    if (this.phaseT <= (this.net && this.opts.role === 'B' ? -8 : 0)) { this.endRound('draw'); return; }
 
     this.boltTimer = Math.max(0, this.boltTimer - dt);
 

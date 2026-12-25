@@ -214,7 +214,7 @@ async function startGame(opts) {
   $('loading').classList.add('hidden');
 }
 
-const OFFLINE = 'Friend matches need the desktop version: run npm start and open the address it prints.';
+const OFFLINE = 'Could not connect. Check your internet and try again.';
 
 function setStatus(text, isError = false) {
   const el = $('netStatus');
@@ -261,7 +261,18 @@ $('btnHost').onclick = async () => {
       $('hostInfo').classList.remove('hidden');
       $('friendMain').classList.add('hidden');
       $('roomCode').textContent = msg.code;
+      const link = `${location.origin}${location.pathname}?join=${msg.code}`;
+      $('btnInvite').textContent = 'Send invite link';
+      $('btnInvite').onclick = async () => {
+        const invite = { title: 'Too Many Snipers', text: `Sniper duel? Room code ${msg.code}`, url: link };
+        try {
+          if (navigator.share && matchMedia('(pointer: coarse)').matches) await navigator.share(invite);
+          else { await navigator.clipboard.writeText(link); $('btnInvite').textContent = 'Link copied'; }
+        } catch (e) { if (e.name !== 'AbortError') setStatus(link); } // no share or clipboard: show it to copy by hand
+      };
       setStatus('Waiting for your friend to join');
+    } else if (msg.t === 'joinfail') {
+      setStatus(msg.reason, true);
     } else if (msg.t === 'paired') {
       const choice = await resolveMapChoice();
       if (!choice) { net.close(); return; }
@@ -318,6 +329,18 @@ $('joinForm').onsubmit = async (e) => {
   };
   net.join(code);
 };
+
+// Opened from an invite link: one tap to join.
+{
+  const code = (new URLSearchParams(location.search).get('join') || '').toUpperCase();
+  if (/^[A-Z]{4}$/.test(code)) {
+    setMode(true);
+    $('joinCode').value = code;
+    $('btnJoin').className = 'go';
+    setStatus('Your friend invited you. Pick your look, then join.');
+    history.replaceState(null, '', location.pathname); // so quitting to the menu starts fresh
+  }
+}
 
 // Match-end / pause overlays return to the menu.
 $('btnMenu').onclick = () => location.reload();
