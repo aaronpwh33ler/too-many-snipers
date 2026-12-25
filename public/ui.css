@@ -53,7 +53,7 @@ button { cursor: pointer; background: none; border: 0; }
 #joinCode { height: 52px; min-width: 0; border-radius: 6px; border: 1px solid var(--line); background: rgba(0, 0, 0, .38); text-align: center; text-transform: uppercase; font-size: 24px; letter-spacing: .3em; padding-left: .3em; }
 #joinCode::placeholder { color: rgba(169, 168, 148, .7); }
 /* Came from an invite link: joining is the only thing left to do. */
-.invited #setup, .invited #btnHost { display: none; }
+.invited.friend #setup, .invited #btnHost { display: none; }
 #roomCode { font-size: 64px; font-weight: 700; line-height: 1; letter-spacing: .16em; padding-left: .16em; color: var(--brass-hi); }
 #netStatus { font-size: 16px; text-align: center; color: var(--bone); } #netStatus:empty { display: none; } #netStatus.err { color: #ff8a78; }
 #showcase { grid-area: 1 / 2; display: flex; flex-direction: column; min-height: 0; min-width: 0; }
@@ -171,18 +171,18 @@ body.touch #scope { --sr: 48.5vmin; }
   .split h2 { display: none; } .seg button { height: 32px; font-size: 15px; } #segScore::before { content: 'First to'; padding: 0 4px 0 7px; align-self: center; font-size: 14px; color: var(--dust); }
   #play .go { height: 46px; font-size: 21px; } #friendMain { grid-template-columns: 1fr 1fr; } .invited #friendMain { grid-template-columns: 1fr; } #joinForm { grid-template-columns: 1fr 64px; } #joinCode, #joinForm button { height: 46px; } #joinCode { font-size: 19px; letter-spacing: .15em; padding-left: .15em; }
   #hostInfo { grid-template-columns: 1fr 1fr; align-items: center; } #hostInfo p { text-align: right; } #roomCode { font-size: 38px; text-align: left; } #hostInfo .alt { height: 46px; }
-  .pickers { padding: 0 var(--r) max(8px, env(safe-area-inset-bottom)) 12px; gap: 8px; } .picker { width: 50%; grid-template-columns: 40px 1fr 40px; padding: 0; } .picker p, .picker h2 { display: none; } .picker b { font-size: 16px; }
+  .pickers { padding: 0 var(--r) max(8px, env(safe-area-inset-bottom)) 12px; gap: 8px; } .picker { width: 50%; grid-template-columns: 40px 1fr 40px; padding: 0; } .picker p { display: none; } .picker h2 { font-size: 12px; line-height: 1.1; } .picker b { font-size: 16px; }
   #topBar { gap: 10px; } #clock { min-width: 84px; padding: 2px 10px 3px; } #timer { font-size: 27px; } #phaseName { font-size: 13px; }
   #compass { width: 250px; height: 27px; top: calc(var(--t) + 50px); } #subBanner { font-size: 16px; } #bannerBox { top: 32%; padding-block: 8px; } #banner { font-size: 34px; }
   .card { gap: 9px; padding: 16px 22px; } .card h1 { font-size: 34px; } .card .go, .card .alt { height: 44px; } .slide input { height: 30px; }
 }
-@media (max-width: 620px) and (max-height: 560px) { .seg button { font-size: 14px !important; } #segScore::before { content: 'To'; } .modes svg { display: none; } #titleArt { display: none; } }
+@media (max-width: 620px) and (max-height: 560px) { .seg button { font-size: 14px !important; } #segScore::before { content: 'To'; } .modes svg { display: none; } #titleArt { display: none; } #hostInfo .go { font-size: 17px !important; } }
 @media (max-height: 350px) and (orientation: landscape) { #touch { --s: 64px; --m: 88px; } .tb { font-size: 13px; } .tb[data-act=breath] { width: 82px; height: 82px; } .tb[data-act=zoom] { bottom: calc(var(--b) + 102px); } }
 @media (max-width: 760px) and (orientation: portrait) {
   #menu { display: flex; flex-direction: column; }
   #backdrop::after { background: linear-gradient(0deg, rgba(14, 16, 11, .9) 30%, rgba(14, 16, 11, .1) 75%); }
   #titleArt { top: var(--t); left: 18px; width: clamp(110px, 32vw, 150px); } #btnSettings { top: var(--t); right: 16px; }
-  #showcase { flex: 1 1 0; min-height: 190px; } .pickers { padding: 0 16px 10px; gap: 8px; } .picker { width: 50%; grid-template-columns: 42px 1fr 42px; padding: 2px 0; } .picker h2, .picker p { display: none; } .picker b { font-size: 18px; }
+  #showcase { flex: 1 1 0; min-height: 190px; } .pickers { padding: 0 16px 10px; gap: 8px; } .picker { width: 50%; grid-template-columns: 42px 1fr 42px; padding: 2px 0; } .picker p { display: none; } .picker h2 { font-size: 13px; line-height: 1.1; } .picker b { font-size: 18px; }
   #play { align-self: stretch; flex: none; gap: 14px; margin: 0; padding: 14px 16px calc(var(--b) + 2px); border-radius: 16px 16px 0 0; background: #191b14; }
   #setup { gap: 13px; } .mapinfo b { font-size: 26px; } .mapinfo span { font-size: 15px; } .mapcard { aspect-ratio: 1.08; } .seg button { height: 40px; font-size: 16px; }
   #compass { width: 260px; height: 28px; } #subBanner { font-size: 17px; } #bannerBox { top: 27%; }
