@@ -16,6 +16,8 @@ import { generateProps } from './mapgen.js';
 import { getTerrainTex, getTerrainRelief, terrainTexturesReady } from './terrain-textures.js';
 import { LOW, buildLights, buildSky, buildWater, batchProps, buildGrass, buildFarForest, groundMaterial, simplified, skyEnvironment, trample } from './scenery.js';
 import { windTime } from './prop-kit.js';
+import { PARTS } from './body.js';
+import { POSE_HEIGHTS } from './soldier.js';
 
 export { CATALOG };
 export const LEVEL_FORMAT = 'tms-level-v1';
@@ -231,6 +233,8 @@ export function buildWorld(seed, mapId = 'canyon', level = null) {
     return o;
   }
 
+  const visible = (g) => { const out = []; g.traverse((o) => { if (o.isMesh) out.push(o); }); return out; };
+
   function register(g, type, r = 0) {
     const e = CATALOG[type];
     if (e.decor) return;
@@ -239,8 +243,9 @@ export function buildWorld(seed, mapId = 'canyon', level = null) {
     src.traverse((o) => { if (o.isMesh) meshes.push(o); });
     _box.makeEmpty();
     for (const m of meshes) { if (!m.geometry.boundingBox) m.geometry.computeBoundingBox(); _box.union(_b2.copy(m.geometry.boundingBox).applyMatrix4(m.matrixWorld)); }
+    if (src !== g) _box.expandByScalar(0.6); // leaves reach past the solid core
     const c = _box.getCenter(new THREE.Vector3()), b = {
-      type, meshes, sight: meshes.map(sightMesh), penetrable: !!e.penetrable, cx: c.x, cz: c.z, rad: Math.hypot(_box.max.x - _box.min.x, _box.max.z - _box.min.z) / 2,
+      type, meshes, sight: meshes.map(sightMesh), look: src === g ? meshes : visible(g), penetrable: !!e.penetrable, cx: c.x, cz: c.z, rad: Math.hypot(_box.max.x - _box.min.x, _box.max.z - _box.min.z) / 2,
       y0: _box.min.y, y1: _box.max.y, x: g.position.x, z: g.position.z, r: 0, obb: null, top: e.penetrable ? -Infinity : _box.max.y, solidMesh: !!e.mesh,
     };
     if (e.box) {
@@ -372,6 +377,63 @@ export function buildWorld(seed, mapId = 'canyon', level = null) {
     return count;
   }
 
+  // ---------------- Fairness: can these two players really see each other? ----------------
+  // Stricter than losClear: tests the models exactly as drawn, leaves included,
+  // and keeps clear of grass-height ground between the players.
+  function clearView(from, to) {
+    _d.subVectors(to, from);
+    const dist = _d.length(), dx = _d.x, dy = _d.y, dz = _d.z;
+    for (let d = 0.6; d < dist - 0.05; d += 1) {
+      const t = d / dist, grass = d > 2.8 && dist - d > 2.8 ? 0.45 : 0.02; // trampled flat around both players
+      if (getHeight(from.x + dx * t, from.z + dz * t) + grass > from.y + dy * t) return false;
+    }
+    ray.set(_o.copy(from), _d.divideScalar(dist)); ray.far = dist - 0.03;
+    const l2 = dx * dx + dz * dz, lo = Math.min(from.y, to.y), hi = Math.max(from.y, to.y);
+    for (const b of blockers) {
+      if (b.y0 > hi || b.y1 < lo || !nearSeg(b, from.x, from.z, dx, dz, l2)) continue;
+      for (const m of b.look) if (ray.intersectObject(m, false).length) return false;
+    }
+    return true;
+  }
+  const eyeOf = (p) => new THREE.Vector3(p.pos.x, p.pos.y + POSE_HEIGHTS[p.pose].eye, p.pos.z);
+  const _pt = new THREE.Vector3();
+  function showsPart(eye, who, yaw) {
+    const c = Math.cos(yaw), n = Math.sin(yaw);
+    return Object.values(PARTS[who.pose]).some((part) => part.every(([x, y, z]) => clearView(eye, _pt.set(who.pos.x + x * c + z * n, who.pos.y + y, who.pos.z - x * n + z * c))));
+  }
+  // `a` sees a whole head, arm or leg of `b`, however b turns while hunting for a.
+  function sees(a, b, turns = [0, 0.45, -0.45]) {
+    const eye = eyeOf(a), yaw = Math.atan2(b.pos.x - a.pos.x, b.pos.z - a.pos.z);
+    return turns.every((t) => showsPart(eye, b, yaw + t));
+  }
+  const fairPair = (a, b, turns) => sees(a, b, turns) && sees(b, a, turns);
+
+  // Standing lookouts on the far side that would make a fair fight with this
+  // spot. A spot with several is always answerable by the other player.
+  const lookout = (sg, i) => { const p = samples[String(sg)][i]; return { pos: new THREE.Vector3(p.x, p.y - 1.8, p.z), pose: 'stand' }; };
+  const fairFrom = (who, enemySide, i) => fairPair(who, lookout(enemySide, i));
+  function fairCount(who, enemySide, enough = 20) {
+    let n = 0;
+    for (let i = 0; i < 20 && n < enough; i++) if (fairFrom(who, enemySide, i)) n++;
+    return n;
+  }
+
+  // Nearest place to `who` that passes `ok`. Falls back to standing up, then to
+  // the lookouts, which a legal opponent is guaranteed to have in view.
+  function nearestFair(who, sg, ok, budgetMs = 1500) {
+    const t0 = performance.now(), c = { pos: new THREE.Vector3(), pose: who.pose };
+    for (const reach of [[1.5, 14], [16, 70]]) for (const pose of who.pose === 'stand' ? ['stand'] : [who.pose, 'stand'])
+      for (let r = reach[0]; r <= reach[1]; r += r < 14 ? 1.6 : 6) for (let k = 0; k < 10; k++) {
+        if (performance.now() - t0 > budgetMs) break;
+        const a = k * 0.628 + r, x = who.pos.x + Math.cos(a) * r, z = who.pos.z + Math.sin(a) * r;
+        if (Math.sign(x) !== sg || Math.abs(x) < map.hideMinX || Math.abs(x) > map.hideMaxX || Math.abs(z) > map.hideDepth) continue;
+        settle(c.pos.set(x, 0, z)); c.pose = pose;
+        if (!blockers.some((b) => overlap(b, c.pos.x, c.pos.z, 0.3)) && ok(c)) return c;
+      }
+    for (let i = 0; i < 20; i++) { const p = lookout(sg, i); if (ok(p)) return p; }
+    return null;
+  }
+
   function settle(p) {
     for (let k = 0; k < 4; k++) resolveCollisions(p, 0.7, getHeight(p.x, p.z));
     p.x = Math.sign(p.x || 1) * clamp(Math.abs(p.x), map.hideMinX, map.hideMaxX); p.z = clamp(p.z, -map.hideDepth, map.hideDepth);
@@ -496,6 +558,7 @@ export function buildWorld(seed, mapId = 'canyon', level = null) {
 
   return {
     group, getHeight, slopeAt, exposureCount, losClear, trace, randomPointOnSide, spawnPointOnSide, resolveCollisions, supportHeight,
+    fairPair, fairFrom, fairCount, nearestFair,
     map, bio, props, blockers, samples, terrain, sun, update, reflect, stopReflecting, dispose, trample,
     environment: (renderer) => skyEnvironment(renderer, dome, bio),
     fog: new THREE.Fog(bio.sky.horizon, bio.fog.near, bio.fog.far), sky: bio.sky.horizon,

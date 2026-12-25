@@ -11,7 +11,7 @@ const HINTS = {
 
 // Fewer eyes on you is better, but at least two must be able to find you.
 export function coverRating(n, min) {
-  if (n < min) return ['Too hidden', 'Nobody could find you here. Show a sliver.', '#ff7d69'];
+  if (n < min) return ['Too hidden', 'Show your whole head, an arm or a leg.', '#ff7d69'];
   if (n <= 6) return ['Great spot', 'Hard to see, still legal.', '#b3dc7d'];
   if (n <= 12) return ['Decent spot', 'Visible from parts of the far side.', '#f0cd6b'];
   return ['Wide open', 'Most of the far side can see you.', '#f0a35c'];
@@ -53,9 +53,12 @@ export class Hud {
     this.set('hint', 'html', HINTS[hints] || '');
   }
 
-  cover(show, n, min, stance) {
+  // `pair`: once a friend is locked in, whether you two can see each other.
+  cover(show, n, min, stance, pair = null) {
     this.set('cover', 'show', show); if (!show) return;
-    const [w, note, col] = coverRating(n, min);
+    const [w, note, col] = pair === null ? coverRating(n, min)
+      : pair ? ['Clear view', 'You can see each other. Lock in.', '#b3dc7d'] : ['No clear view', 'You can\'t see each other yet. Keep moving.', '#ff7d69'];
+    this.set('coverBar', 'show', pair === null);
     this.set('coverWord', 'text', w); this.set('coverWord', 'color', col); this.set('coverNote', 'text', note); this.set('stance', 'text', stance);
     this.set('coverMark', 'left', `${Math.min(100, n * 5)}%`);
   }

@@ -22,7 +22,8 @@ const ZOOM_FOVS = [14, 9, 4.5];          // scoped zoom tiers, wheel to switch
 const ZOOM_LABELS = ['5×', '9×', '18×'];
 const BREATH_HOLD = 1.7;                 // seconds of steady aim before the jerk
 const BREATH_RECOVER = 5;                // seconds to refill
-const MIN_EXPOSURE = 2; // sample-eyes that must be able to see you before you can lock in
+const MIN_FAIR = 3; // far-side lookouts that must have a clear, mutual view of a spot before it is legal
+const REPLY_TIME = 20; // seconds the second player gets once the first has locked in
 
 const POSE_LIST = ['stand', 'crouch', 'prone'];
 const POSE_LABEL = { stand: 'Standing', crouch: 'Crouching', prone: 'Prone' };
@@ -110,7 +111,7 @@ export class Game {
     // --- Player state ---
     this.me = {
       feet: new THREE.Vector3(), yaw: 0, pitch: 0,
-      eyeH: 1.65, locked: false, forcedExposed: false,
+      eyeH: 1.65, locked: false,
     };
     this.myPose = 'stand';
     this.poseMenuOpen = false;
@@ -397,7 +398,10 @@ export class Game {
     this.phase = 'hide';
     this.phaseT = HIDE_TIME;
     this.me.locked = false;
-    this.me.forcedExposed = false;
+    this.paired = false; // both spots are locked AND in view of each other
+    this.pairOK = false;
+    this.fairEyes = new Array(20).fill(true);
+    this.fairIdx = 0;
     this.me.eyeH = POSE_HEIGHTS[this.myPose].eye;
     this.boltTimer = 0;
     this.vy = 0;
@@ -433,20 +437,76 @@ export class Game {
     this.updateScoreHUD();
   }
 
+  get mySpot() { return { pos: this.me.feet, pose: this.myPose }; }
+  get foeSpot() { return { pos: this.enemy.pos, pose: this.enemy.pose }; }
+
+  // Friend already locked in: the two of you must each see a whole head, arm or
+  // leg of the other. Otherwise: somewhere a fair answer is sure to exist.
+  legalSpot(spot) {
+    if (this.net && this.enemy.locked) return this.world.fairPair(spot, this.foeSpot);
+    return this.world.fairCount(spot, -this.sideSign, MIN_FAIR) >= MIN_FAIR;
+  }
+
   tryLock(forced) {
     if (this.me.locked) return;
     if (this.poseMenuOpen) this.closePoseMenu(true);
-    this.playerExposure = this.world.exposureCount(this.me.feet, -this.sideSign, POSE_HEIGHTS[this.myPose].head);
-    if (!forced && this.playerExposure < MIN_EXPOSURE) {
-      this.banner('Too hidden', 'Nobody could ever find you here. Show a sliver.', 2.2, 'bad');
-      return;
+    const w = this.world, f = this.me.feet, answering = this.net && this.enemy.locked;
+    f.y = w.supportHeight(f.x, f.z, f.y); // no locking in mid-jump
+    this.airborne = false; this.vy = 0;
+    let moved = false;
+    if (!this.legalSpot(this.mySpot)) {
+      if (!forced) {
+        if (answering) this.banner('No clear view', 'You and your friend can\'t see each other from here. Keep moving.', 2.2, 'bad');
+        else this.banner('Too hidden', 'Show at least your whole head, an arm or a leg.', 2.2, 'bad');
+        return;
+      }
+      let spot = w.nearestFair(this.mySpot, this.sideSign, (c) => this.legalSpot(c));
+      if (!spot && answering) {
+        // Nothing answers their spot, so they give it up and answer ours.
+        this.enemy.locked = false;
+        this.net.send({ t: 'yield', round: this.round });
+        spot = w.nearestFair(this.mySpot, this.sideSign, (c) => this.legalSpot(c));
+      }
+      if (spot) { f.copy(spot.pos); this.myPose = spot.pose; moved = true; }
     }
+    this.playerExposure = w.exposureCount(f, -this.sideSign, POSE_HEIGHTS[this.myPose].head);
     this.me.locked = true;
-    this.me.forcedExposed = forced && this.playerExposure < MIN_EXPOSURE;
+    this.paired = !!(this.net && this.enemy.locked);
     sfx.lockIn();
-    if (this.net) this.net.send({ t: 'lock', round: this.round, x: this.me.feet.x, z: this.me.feet.z, pose: this.myPose });
+    if (this.net) {
+      this.net.send({ t: 'lock', round: this.round, x: f.x, y: f.y, z: f.z, yaw: this.me.yaw, pose: this.myPose, saw: this.paired });
+      if (!this.paired) this.phaseT = Math.max(this.phaseT, REPLY_TIME);
+    }
     if (this.bot) this.botLockT = Math.min(this.botLockT, 1.5);
-    this.banner('Locked in', this.me.forcedExposed ? 'Illegal cover: your scope will glint twice as often' : 'Waiting for the enemy', 2.2);
+    if (moved) this.banner('Time\'s up', 'Moved to the nearest spot in view', 2.6);
+    else this.banner('Locked in', this.paired ? 'You can see each other' : 'Waiting for the enemy', 2.2);
+  }
+
+  // Their lock-in arrived. Whoever locks second has already checked the view
+  // (`saw`). If both locked at the same moment, the guest checks and yields.
+  onFriendLock(d) {
+    this.enemy.pos.set(d.x, d.y ?? this.world.getHeight(d.x, d.z), d.z);
+    this.enemy.yaw = this.enemy.netYaw = d.yaw || 0;
+    this.setEnemyPose(d.pose || 'crouch');
+    this.enemy.locked = true;
+    if (!this.me.locked) {
+      this.phaseT = Math.max(this.phaseT, REPLY_TIME);
+      this.pairOK = false; this.exposureCheckTimer = 0;
+      this.banner('They\'re locked in', 'Find a spot where you can see each other', 2.6);
+    } else if (d.saw) this.paired = true;
+    else if (this.opts.role === 'B') {
+      this.paired = this.world.fairPair(this.mySpot, this.foeSpot);
+      this.net.send({ t: this.paired ? 'pair' : 'unlock', round: this.round });
+      if (!this.paired) this.reopen('You both locked in, but can\'t see each other');
+    }
+  }
+
+  reopen(why) {
+    this.me.locked = false;
+    this.paired = false;
+    this.phaseT = Math.max(this.phaseT, REPLY_TIME);
+    this.exposureCheckTimer = 0;
+    this.banner('Move', why, 3, 'bad');
   }
 
   // Rebuild the enemy model from its current pose/color/gun.
@@ -497,17 +557,13 @@ export class Game {
   // player can see — preferring sneaky, distant ones so the hunt stays a hunt.
   ensureBotVisible() {
     if (!this.bot) return;
-    const myEye = new THREE.Vector3(this.me.feet.x, this.me.feet.y + POSE_HEIGHTS[this.myPose].eye, this.me.feet.z);
-    let botHead = POSE_HEIGHTS[this.bot.pose].head;
-    const seesSpot = (p) => {
-      const head = new THREE.Vector3(p.x, p.y + botHead, p.z);
-      const chest = new THREE.Vector3(p.x, p.y + botHead * 0.55, p.z);
-      return this.world.losClear(myEye, head) || this.world.losClear(myEye, chest);
-    };
+    const myEye = this.me.feet.clone(), botHead = POSE_HEIGHTS[this.bot.pose].head, t0 = performance.now();
+    myEye.y += POSE_HEIGHTS[this.myPose].eye;
+    const seesSpot = (p) => this.world.fairPair(this.mySpot, { pos: p, pose: this.bot.pose });
     if (seesSpot(this.enemy.pos)) return;
 
     let best = null, bestScore = Infinity, considered = 0;
-    for (let i = 0; i < 800; i++) {
+    for (let i = 0; i < 800 && performance.now() - t0 < 1200; i++) {
       const p = this.world.randomPointOnSide(-this.sideSign);
       if (!seesSpot(p)) continue;
       considered++;
@@ -517,18 +573,11 @@ export class Game {
       if (score < bestScore) { bestScore = score; best = p; }
       if (considered >= 25) break; // enough visible candidates surveyed
     }
-    // Peering out through a narrow gap, random spots may all miss it. Stand the
-    // bot up at one of the lookout points your own cover check was made against.
+    // Peering out through a narrow gap, random spots may all miss it. Use one of
+    // the lookouts your own lock-in was checked against.
     if (!best) {
-      this.bot.pose = 'stand';
-      botHead = POSE_HEIGHTS.stand.head;
-      const posts = this.world.samples[String(-this.sideSign)];
-      for (let ring = 0; ring < 6 && !best; ring++) for (const e of posts) {
-        const p = e.clone(), a = Math.random() * 6.283;
-        p.x += Math.cos(a) * ring * 1.5; p.z += Math.sin(a) * ring * 1.5;
-        p.y = this.world.getHeight(p.x, p.z);
-        if (seesSpot(p)) { best = p; break; }
-      }
+      const c = this.world.nearestFair({ pos: this.enemy.pos, pose: 'stand' }, -this.sideSign, (q) => this.world.fairPair(this.mySpot, q), 800);
+      if (c) { this.bot.pose = c.pose; best = c.pos.clone(); }
     }
     if (best) {
       this.enemy.pos.copy(best);
@@ -707,11 +756,12 @@ export class Game {
       case 'lock': {
         // Clocks drift: a quick friend can lock in before our round starts.
         if (d.round > this.round) { this.earlyLock = d; break; }
-        this.enemy.pos.set(d.x, this.world.getHeight(d.x, d.z), d.z);
-        this.setEnemyPose(d.pose || 'crouch');
-        this.enemy.locked = true;
+        if (d.round === this.round && this.phase === 'hide') this.onFriendLock(d);
         break;
       }
+      case 'pair': if (d.round === this.round) this.paired = true; break;
+      case 'unlock': if (d.round === this.round) { this.enemy.locked = false; this.phaseT = Math.max(this.phaseT, REPLY_TIME); } break;
+      case 'yield': if (d.round === this.round) { this.enemy.locked = false; this.reopen('Your friend has no spot that can see you'); } break;
       case 'aim':
         this.enemy.netYaw = d.yaw;
         this.enemy.netPitch = d.pitch;
@@ -864,12 +914,16 @@ export class Game {
         if (this.keys.Space && !this.poseMenuOpen) { this.airborne = true; this.vy = 8.4; }
       }
 
-      // Exposure meter, throttled — this is the "never truly hidden" rule.
-      // Uses your chosen pose height: going prone genuinely lowers your profile.
+      // Cover meter, throttled. The fairness check is heavier, so it walks
+      // through the far-side lookouts a couple at a time.
       this.exposureCheckTimer -= dt;
       if (this.exposureCheckTimer <= 0) {
         this.exposureCheckTimer = 0.45;
-        this.playerExposure = this.world.exposureCount(this.me.feet, -this.sideSign, POSE_HEIGHTS[this.myPose].head);
+        if (this.net && this.enemy.locked) this.pairOK = this.legalSpot(this.mySpot);
+        else this.playerExposure = this.world.exposureCount(this.me.feet, -this.sideSign, POSE_HEIGHTS[this.myPose].head);
+      } else if (!(this.net && this.enemy.locked)) {
+        this.fairIdx = (this.fairIdx + 1) % 20;
+        this.fairEyes[this.fairIdx] = this.world.fairFrom(this.mySpot, -this.sideSign, this.fairIdx);
       }
       if (this.phaseT <= 0) this.tryLock(true);
     }
@@ -878,11 +932,7 @@ export class Game {
       this.botLockT -= dt;
       if (this.botLockT <= 0) this.enemy.locked = true;
     }
-    if (this.me.locked && this.enemy.locked) this.startCountdown();
-    if (this.me.locked && this.phaseT < -20) {
-      // Failsafe: peer never locked (disconnect edge) — don't wait forever.
-      this.enemy.locked = true;
-    }
+    if (this.me.locked && this.enemy.locked && (this.paired || !this.net)) this.startCountdown();
   }
 
   updateCountdown(dt) {
@@ -925,7 +975,7 @@ export class Game {
     // Self glint schedule — you are findable, always.
     this.glintTimer -= dt;
     if (this.glintTimer <= 0) {
-      const base = this.me.forcedExposed ? 4 : 7;
+      const base = 7;
       this.glintTimer = base + Math.random() * base;
       this.playerGlinting = true;
       setTimeout(() => { this.playerGlinting = false; }, 1000);
@@ -1058,7 +1108,9 @@ export class Game {
     // The marker points at the enemy's half, never at the enemy.
     this.hud.compass(this.me.yaw, p === 'hide' || p === 'countdown' ? (this.me.yaw - bearing) * 180 / Math.PI : null);
     this.hud.phase({ hide: this.me.locked ? 'Waiting' : 'Hide', countdown: 'Get ready', snipe: 'Hunt' }[p] || 'Round over', this.phaseT, hiding ? 'hide' : p === 'snipe' ? 'snipe' : '');
-    this.hud.cover(hiding, this.playerExposure, MIN_EXPOSURE, POSE_LABEL[this.myPose]);
+    const fair = this.fairEyes.reduce((n, v) => n + v, 0) >= MIN_FAIR;
+    this.hud.cover(hiding, fair ? Math.max(this.playerExposure, 2) : Math.min(this.playerExposure, 1), 2, POSE_LABEL[this.myPose],
+      this.net && this.enemy.locked ? this.pairOK : null);
     this.hud.rifle(p === 'snipe', 1 - this.boltTimer / BOLT_TIME);
     const k = p + this.me.locked;
     if (this.touchKey !== k) { this.touchKey = k; touchPhase(p, this.me.locked); }

@@ -91,7 +91,7 @@ A **match** is a series of **rounds**; each round has four phases. State lives i
 
 | Phase | Duration | What happens |
 |---|---|---|
-| **hide** | 30 s (`HIDE_TIME`) | Both players move freely inside their own half, choose a pose, and **lock in** (`E`). A glowing fence marks the hide zone; a red compass marker points at the enemy half. The enemy is **invisible** — both hide simultaneously. You cannot lock in from a spot that's too well hidden (see §7). |
+| **hide** | 30 s (`HIDE_TIME`) | Both players move freely inside their own half, choose a pose, and **lock in** (`E`). A glowing fence marks the hide zone; a red compass marker points at the enemy half. The enemy is **invisible** — both hide simultaneously. You cannot lock in from an unfair spot (see §7). |
 | **countdown** | 3 s (`COUNTDOWN`) | Both locked. Positions & poses frozen. Beeps. Against the bot, the engine guarantees its spot is visible from where *you* locked in. |
 | **snipe** | up to 150 s (`SNIPE_TIME`) | The hunt. Right-click to scope, scroll to change zoom, hold Shift to steady breath, left-click to fire (bolt-action, ~2.6 s recycle). First accurate hit ends the round. If the timer expires with no hit → **stalemate**, no points. |
 | **roundEnd** | 5 s (`ROUND_END_TIME`) | Winner/loser banner; the loser's position is revealed with a marker. Then either the next round starts or the match ends. |
@@ -219,8 +219,16 @@ Twenty virtual eyes are spread over each hide zone. `exposureCount(pos, enemySid
 headHeight)` counts how many enemy eyes can see your head or chest, and the HUD
 shows it as the cover meter.
 
-- **`MIN_EXPOSURE = 2`**: below that you cannot lock in. If time runs out there you
-  are locked anyway and glint twice as often.
+That count drives the meter's "how good is this spot" reading. Whether a spot is
+**legal** is a stricter, separate rule:
+
+- `fairPair(a, b)`: each player sees at least one **whole** head, arm or leg of the
+  other, tested against the models exactly as drawn (leaves included), above grass
+  height, and for a few body angles. Part positions are in `body.js`.
+- **First to lock in** needs `MIN_FAIR = 3` far-side lookouts that would make a fair pair.
+- **Second to lock in** (friend matches) needs a fair pair with the first player's actual
+  spot, and gets at least `REPLY_TIME` seconds. If both lock at once, the guest rechecks.
+- **Out of time:** you are moved to the nearest legal spot.
 - The bot obeys the same rule and prefers the sneakiest legal spot.
 - The stock maps keep roughly 80 to 100% of random spots legal. Re-measure after
   changing landforms or density.
@@ -319,7 +327,8 @@ point. Use 🔎 after sculpting: hollows can hide a player completely.
 | `ZOOM_FOVS` | 14 / 9 / 4.5 | Scope tiers → labeled 5× / 9× / 18×. |
 | `BREATH_HOLD` | 1.7 s | Steady-aim reserve drain time. |
 | `BREATH_RECOVER` | 5 s | Reserve refill time. |
-| `MIN_EXPOSURE` | 2 | Sample-eyes that must see you to lock in. |
+| `MIN_FAIR` | 3 | Far-side lookouts that must have a fair view of a spot. |
+| `REPLY_TIME` | 20 s | Minimum time to answer once a friend has locked in. |
 | `POSE_SPEED` | stand 1 / crouch 0.6 / prone 0.35 | Move-speed multiplier. |
 
 ### Pose heights (`soldier.js`)
@@ -362,7 +371,9 @@ untouched.
 |---|---|---|
 | `start` | `seed, scoreToWin, map, level, gun, color` | Host → guest: build the same world & loadout. |
 | `loadout` | `gun, color` | Cosmetic sync. |
-| `lock` | `round, x, z, pose` | Where/how the sender locked in. |
+| `pair` / `unlock` | `round` | Guest, after both locked at once: views are fine / I am moving. |
+| `yield` | `round` | No spot can answer yours; you move instead. |
+| `lock` | `round, x, y, z, yaw, pose, saw` | Where/how the sender locked in. |
 | `aim` | `yaw, pitch` | Streamed aim (~8 Hz), smoothed on receive. |
 | `draw` | `round` | Host: time ran out, nobody scores. |
 | `fire` | `round, hit, dx, dy, dz` | Shot fired; `hit` decides if you died. |
