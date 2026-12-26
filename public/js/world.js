@@ -15,7 +15,7 @@ import { BIOMES, makeLandform, sstep, clamp, lerp } from './terrain-gen.js';
 import { generateProps } from './mapgen.js';
 import { getTerrainTex, getTerrainRelief, terrainTexturesReady } from './terrain-textures.js';
 import { LOW, buildLights, buildSky, buildWater, batchProps, buildGrass, buildFerns, buildFarForest, groundMaterial, simplified, skyEnvironment, sunVector, trample } from './scenery.js';
-import { windTime } from './prop-kit.js';
+import { windTime, viewZoom } from './prop-kit.js';
 import { buildAir } from './air.js';
 import { PARTS } from './body.js';
 import { POSE_HEIGHTS } from './soldier.js';
@@ -229,7 +229,7 @@ export function buildWorld(seed, mapId = 'canyon', level = null) {
   // simplified copy there. Bullets always test the real mesh.
   function sightMesh(m) {
     const g = m.geometry;
-    if ((g.index ? g.index.count : g.attributes.position.count) < 2700) return m;
+    if (g.userData.cards || (g.index ? g.index.count : g.attributes.position.count) < 2700) return m; // leaf cards can't be simplified
     const o = new THREE.Mesh(simplified(g), m.material);
     o.matrixWorld.copy(m.matrixWorld);
     return o;
@@ -524,13 +524,18 @@ export function buildWorld(seed, mapId = 'canyon', level = null) {
 
   // ---------------- Per-frame: wind, level of detail, shadows ----------------
   let shadowT = 0;
+  const view = { thin: false }, fog = new THREE.Fog(bio.sky.horizon, bio.fog.near, bio.fog.far);
   function update(dt, camera) {
     windTime.value += dt;
     // Apparent distance: a 9x scope makes a far hillside "near" again.
     const zoom = Math.tan(camera.fov * Math.PI / 360) / 0.7, p = camera.position;
-    for (const l of lods) { const near = Math.max(0, p.distanceTo(l.c) - l.r) * zoom < (LOW ? 26 : 62); if (l.hi.visible !== near) { l.hi.visible = near; l.lo.visible = !near; } }
+    viewZoom.value = Math.min(1, zoom);
+    // Phones have no height mist, so plain haze separates near from far. It
+    // clears through a scope.
+    if (LOW) { const k = sstep(zoom, 0.25, 0.8); fog.near = lerp(bio.fog.near, 55, k); fog.far = lerp(bio.fog.far, bio.fog.far * 0.7, k); }
+    for (const l of lods) { const near = Math.max(0, p.distanceTo(l.c) - l.r) * zoom < (view.thin ? 24 : LOW ? 42 : 70); if (l.hi.visible !== near) { l.hi.visible = near; l.lo.visible = !near; } }
     air.update(camera);
-    const reach = LOW ? 48 : 95;
+    const reach = (LOW ? 48 : 95) * (view.thin ? 0.55 : 1);
     for (const g of grass) {
       const d = Math.max(0, p.distanceTo(g.c) - 14) * zoom;
       g.im.visible = d < reach;
@@ -586,7 +591,7 @@ export function buildWorld(seed, mapId = 'canyon', level = null) {
     mapId, typeOf, standingOn, riverDistance, fairPair, fairFrom, fairCount, nearestFair,
     map, bio, props, blockers, samples, terrain, sun, update, reflect, stopReflecting, dispose, trample,
     environment: (renderer) => skyEnvironment(renderer, dome, bio),
-    fog: new THREE.Fog(bio.sky.horizon, bio.fog.near, bio.fog.far), sky: bio.sky.horizon,
+    view, fog, sky: bio.sky.horizon,
     // Map editor hooks: it owns its prop meshes and re-registers them here.
     offsets, offGrid, offsetAt, baseHeight, updateTerrainRegion, seat, dress, refreshScenery, refreshSamples,
     setProps(list) { // [{ data, mesh, r }]

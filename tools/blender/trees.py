@@ -40,14 +40,14 @@ def pine(lo):
     R=random.Random(7); m=M(); H=10.; 
     P=[Vector((.10*math.sin(z*.5),.08*math.cos(z*.7),z)) for z in ((0,.35,3,6.5,9.4) if not lo else (0,3,9.4))]; tube(m,BARK,P,(.42,.27,.21,.11,.03) if not lo else (.36,.21,.03),8 if not lo else 5,(.95,.9,.85),.9)
     zs=((1.7,1.75),(4.4,1.15),(7.2,.55),(9.0,.02)) if not lo else ((1.8,1.7),(9.0,.02))    # dark heart, so the tree reads as solid where it blocks sight
-    tube(m,-1,[Vector((0,0,z)) for z,_ in zs],[r*(.60 if not lo else .5) for _,r in zs],7 if not lo else 5,(.030,.060,.026),.5)
-    W=13 if not lo else 6
+    tube(m,-1,[Vector((0,0,z)) for z,_ in zs],[r*(.60 if not lo else .78) for _,r in zs],7 if not lo else 5,(.030,.060,.026) if not lo else (.075,.125,.052),.5)
+    W=13 if not lo else 8
     for i in range(W):
         t=i/(W-1); z=1.75+t*7.35; rad=2.75*(1-t)**.82+.42; n=round((9 if not lo else 6)*(1-t)+(4 if not lo else 3)); off=R.random()*6.28
         for k in range(n):
             a=off+(k+R.uniform(-.18,.18))/n*math.tau; pit=.10+.50*t-R.uniform(0,.12); d=Vector((math.cos(a)*math.cos(pit),math.sin(a)*math.cos(pit),math.sin(pit))); L=rad*R.uniform(.84,1.12)
             z0=z+R.uniform(-.2,.2); g=.55+.35*t; tone=R.uniform(.85,1.12); cin=(.42*g,.46*g,.44*g); cout=(1.18*tone,1.14*tone,.88*tone)
-            card(m,R.randrange(2),Vector((0,0,z0)),d,Z,L,L*.44 if not lo else L*.62,.36,.40-.12*t,.42,2 if not lo else 1,cin,cout,Vector((0,0,z0-1.6)),.55)
+            card(m,R.randrange(2),Vector((0,0,z0)),d,Z,L,L*.44 if not lo else L*.80,.36,.40-.12*t,.42,2 if not lo else 1,cin,cout,Vector((0,0,z0-1.6)),.55)
             if not lo and k%2==0:   # hanging spray under the branch fills the side view
                 e=Vector((math.cos(a+.3),math.sin(a+.3),-.25)).normalized(); card(m,R.randrange(2),Vector((0,0,z0-.15)),e,(Z.cross(e)+Z*.35).normalized(),L*.86,L*.34,.36,.22,0,1,(.34*g,.40*g,.38*g),(.86*tone,.88*tone,.74*tone),Vector((0,0,z0-1.6)),.8)
     for k in range(3 if not lo else 2): a=k*math.pi/(3 if not lo else 2); card(m,k%2,Vector((0,0,8.5)),Z,Vector((math.cos(a),math.sin(a),0)),1.9,.30,.30,0,0,1,(.7,.7,.62),(1.25,1.2,.92),Vector((0,0,7.5)),.8)

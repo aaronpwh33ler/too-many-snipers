@@ -16,7 +16,7 @@ export function preloadTerrainTextures() {
       loader.loadAsync(new URL(`../assets/terrain/${id}.${id.startsWith('rock') ? 'jpg' : 'png'}`, import.meta.url).href).then((tex) => {
         tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
         tex.colorSpace = THREE.SRGBColorSpace;
-        tex.anisotropy = 4;
+        tex.anisotropy = 8;
         tex.generateMipmaps = true;
         tex.minFilter = THREE.LinearMipmapLinearFilter;
         terrainTex[id] = tex;
@@ -48,7 +48,7 @@ function layered(fill, srgb) {
   ROCKS.forEach((id, i) => data.set(fill(terrainTex[id].image), i * N * N * 4));
   const t = new THREE.DataArrayTexture(data, N, N, ROCKS.length);
   t.wrapS = t.wrapT = THREE.RepeatWrapping; t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearMipmapLinearFilter;
-  t.generateMipmaps = true; t.anisotropy = 4; if (srgb) t.colorSpace = THREE.SRGBColorSpace; t.needsUpdate = true;
+  t.generateMipmaps = true; t.anisotropy = 8; if (srgb) t.colorSpace = THREE.SRGBColorSpace; t.needsUpdate = true;
   return t;
 }
 function pixels(img) {

@@ -125,8 +125,7 @@ button { cursor: pointer; background: none; border: 0; }
 #poseMenu { position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%); z-index: 13; pointer-events: none; }
 #poseMenu .wedge { fill: rgba(18, 20, 15, .84); stroke: var(--line); stroke-width: 1.5; } #poseMenu .wedge.sel { fill: var(--brass); }
 #poseMenu text { fill: var(--bone); font-size: 17px; font-weight: 600; } #poseMenu .wlbl.sel { fill: var(--ink); }
-#poseMenu .icon { stroke: var(--bone); stroke-width: 2.5; fill: none; stroke-linecap: round; } #poseMenu .icon circle { fill: var(--bone); stroke: none; }
-#poseMenu .icon.sel { stroke: var(--ink); } #poseMenu .icon.sel circle { fill: var(--ink); }
+#poseMenu .icon.sel { filter: brightness(0); }
 #poseMenu .hub { fill: rgba(18, 20, 15, .95); stroke: var(--line); } #poseMenu .hubMain { fill: var(--brass-hi); } #poseMenu .hubSub { display: none; }
 
 /* ---------- Cards ---------- */
@@ -144,6 +143,7 @@ button, a, input { touch-action: manipulation; }
 #stick i { position: absolute; top: 50%; left: 50%; width: 56px; height: 56px; margin: -28px; border-radius: 50%; background: rgba(239, 233, 218, .8); }
 #stick.run { box-shadow: inset 0 0 0 3px var(--brass); } #stick.run i { background: var(--brass-hi); }
 .tb { position: absolute; width: var(--s); height: var(--s); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; border-radius: 50%; pointer-events: auto; touch-action: none; background: rgba(18, 20, 15, .66); box-shadow: inset 0 0 0 2px rgba(239, 233, 218, .38); font-size: 14px; font-weight: 500; line-height: 1.05; transition: transform .08s; }
+.tb img { width: 46px; height: 38px; object-fit: contain; }
 .tb svg { width: 27px; height: 27px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .tb.main { width: var(--m); height: var(--m); background: var(--brass); color: #1c1405; box-shadow: 0 2px 10px rgba(0, 0, 0, .35); font-size: 18px; font-weight: 700; } .tb.main svg { width: 34px; height: 34px; }
 .tb.press { transform: scale(.93); background: var(--bone); color: var(--ink); }

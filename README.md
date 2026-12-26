@@ -75,6 +75,7 @@ bundler, no npm dependencies beyond `ws`.
 | `public/js/hud.js`, `public/ui.css` | HUD, compass, scope, touch controls; all interface styling. |
 | `public/js/rigged.js` | Character and rifle GLBs, fetched on demand. |
 | `public/editor/` | The map editor. |
+| `tools/pose-icons.mjs` | Renders the white stance pictures in `public/assets/ui/` from the soldier model. |
 | `tools/blender/` | Builds the pine, golden tree, log and their shared leaf sheet: `bake.py <dir> <card>` for each card, `atlas.py <dir> <nature.webp>`, `trees.py <dir>`. Needs `pip install bpy`. |
 | `public/js/soldier.js` | Low-poly character mannequin + rifle models. Pose height reference table. Gun & color catalogs. |
 | `public/js/bot.js` | The AI opponent: scan → detect → aim → fire, with difficulty presets. |

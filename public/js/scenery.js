@@ -4,7 +4,7 @@ import * as THREE from 'three';
 import { getRockPaint, getRockRelief, ROCK_MASK } from './terrain-textures.js';
 import { mulberry32 } from './rng.js';
 import { LOW } from './quality.js';
-import { decimate, softFoliage, windTime, ENV } from './prop-kit.js';
+import { decimate, softFoliage, windTime, viewZoom, ENV } from './prop-kit.js';
 
 export { LOW };
 const rgb = (h) => new THREE.Color(h);
@@ -279,7 +279,7 @@ export function buildFerns(group, seed, per, trees, tex, getHeight, waterY) {
   for (const [n, a, k] of [['position', P, 3], ['normal', N, 3], ['uv', U, 2], ['color', C, 3]]) geo.setAttribute(n, new THREE.Float32BufferAttribute(a, k));
   const mat = softFoliage(new THREE.MeshLambertMaterial({ map: tex, vertexColors: true, side: THREE.DoubleSide, alphaTest: 0.5 })), base = mat.onBeforeCompile;
   mat.onBeforeCompile = (sh) => { base(sh); sh.uniforms.uTr = { value: trample }; sh.vertexShader = 'uniform vec3 uTr[2];\n' + sh.vertexShader.replace('#include <project_vertex>', 'for (int k = 0; k < 2; k++) transformed.y *= mix(.18, 1., smoothstep(1.4, 2.8, distance(instanceMatrix[3].xyz, uTr[k])));\n#include <project_vertex>'); };
-  mat.customProgramCacheKey = () => 'fern';
+  mat.customProgramCacheKey = () => 'fern2';
   for (const t of trees) for (let i = 0; i < per; i++) {
     const a = r() * 6.283, d = (1.1 + r() * 1.9) * (t.scale || 1), x = t.x + Math.cos(a) * d, z = t.z + Math.sin(a) * d, y = getHeight(x, z), s = 0.75 + r() * 0.3, turn = r() * 6.283;
     if (y < waterY + 1) continue;
@@ -325,9 +325,9 @@ export function groundMaterial(mapId, bio, map, getTex, getRelief) {
   mat.onBeforeCompile = (sh) => {
     sh.uniforms.rk = { value: getRockPaint() }; if (HI) sh.uniforms.rr = { value: getRockRelief() };
     G.tex.forEach((t, i) => { if (i === 2) return; sh.uniforms['t' + i] = { value: getTex(t) }; if (HI) sh.uniforms['r' + i] = { value: getRelief(t) }; });
-    Object.assign(sh.uniforms, { tint: { value: G.tint.map((c) => new THREE.Vector3(...c)) }, uP: { value: G.patch }, uWater: { value: map.waterY }, uSnow: { value: bio.snowY * map.scale }, uPud: { value: bio.puddles }, uMud: { value: bio.mud || 0 }, uSkyH: { value: rgb(bio.sky.horizon) }, uSkyT: { value: rgb(bio.sky.mid) }, uTime: windTime });
+    Object.assign(sh.uniforms, { tint: { value: G.tint.map((c) => new THREE.Vector3(...c)) }, uP: { value: G.patch }, uWater: { value: map.waterY }, uSnow: { value: bio.snowY * map.scale }, uPud: { value: bio.puddles }, uMud: { value: bio.mud || 0 }, uSkyH: { value: rgb(bio.sky.horizon) }, uSkyT: { value: rgb(bio.sky.mid) }, uTime: windTime, uZoom: viewZoom });
     sh.vertexShader = 'attribute vec3 mask; varying vec3 vMask; varying vec3 vWp; varying vec3 vWn;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n vMask = mask; vWp = position; vWn = normal;');
-    sh.fragmentShader = `${HI ? 'uniform sampler2D r0,r1,r3,r4; uniform highp sampler2DArray rr;' : ''} uniform float uPud, uMud, uTime; uniform vec3 uSkyH, uSkyT; float gPud = 0.; float gRough = .92; vec3 gBend = vec3(0.);
+    sh.fragmentShader = `${HI ? 'uniform sampler2D r0,r1,r3,r4; uniform highp sampler2DArray rr;' : ''} uniform float uPud, uMud, uTime, uZoom; uniform vec3 uSkyH, uSkyT; float gPud = 0.; float gRough = .92; vec3 gBend = vec3(0.);
       uniform highp sampler2DArray rk; uniform sampler2D t0,t1,t3,t4; uniform vec3 tint[5]; uniform float uP,uWater,uSnow; varying vec3 vMask, vWp, vWn;
       float gh(vec2 p){ p = fract(p*vec2(123.34,456.21)); p += dot(p,p+45.32); return fract(p.x*p.y); }
       float gn(vec2 p){ vec2 i=floor(p), f=fract(p); f=f*f*(3.0-2.0*f); return mix(mix(gh(i),gh(i+vec2(1,0)),f.x),mix(gh(i+vec2(0,1)),gh(i+vec2(1,1)),f.x),f.y); }
@@ -352,7 +352,7 @@ ${ROCK_MASK}
         a += pow(1. - smoothstep(0., .5, sqrt(m2) - sqrt(m1)), 3.); } return a * .5; }
       float lum(vec3 c){ return dot(c, vec3(.3,.59,.11)); }
       ` + sh.fragmentShader.replace('#include <color_fragment>', `
-      vec3 wn = normalize(vWn); float dist = distance(cameraPosition, vWp), far = smoothstep(25., 160., dist);
+      vec3 wn = normalize(vWn); float dist = distance(cameraPosition, vWp) * uZoom, far = smoothstep(25., 160., dist);
       float n1 = gn(vWp.xz*.045), n2 = gn(vWp.xz*.21+7.), n3 = gn(vWp.xz*1.3);
       float steep = 1. - wn.y;
       vec3 A = tile(t0, vWp.xz, 5.5, far) * tint[0], B = tile(t1, vWp.xz, 6., far) * tint[1];
@@ -404,10 +404,10 @@ ${ROCK_MASK}
       { vec3 dpx = dFdx(-vViewPosition), dpy = dFdy(-vViewPosition); float bx = dFdx(bump), by = dFdy(bump);
         vec3 r1 = cross(dpy, normal), r2 = cross(normal, dpx); float det = dot(dpx, r1);
         vec3 gr = sign(det) * (bx * r1 + by * r2);
-        normal = normalize(abs(det) * normal - gr * .4 * (1. - smoothstep(6., 45., dist)) * (1.-snow)); }`).replace('#include <roughnessmap_fragment>', 'float roughnessFactor = gRough;');
+        normal = normalize(abs(det) * normal - gr * .2 * (1. - smoothstep(6., 45., distance(cameraPosition, vWp))) * (1.-snow)); }`).replace('#include <roughnessmap_fragment>', 'float roughnessFactor = gRough;');
     if (LOW) sh.fragmentShader = sh.fragmentShader.replace('#include <opaque_fragment>', `{ float dn = max(normalize(cameraPosition - vWp).y, 0.); outgoingLight = mix(outgoingLight, mix(uSkyH, uSkyT, dn) * .62, gPud * (.16 + .5 * pow(1. - dn, 2.))); }
 #include <opaque_fragment>`);
   };
-  mat.customProgramCacheKey = () => 'tms-ground5' + LOW;
+  mat.customProgramCacheKey = () => 'tms-ground6' + LOW;
   return mat;
 }

@@ -45,7 +45,7 @@ export class Game {
     // --- Renderer / scene ---
     this.renderer = new THREE.WebGLRenderer({ antialias: LOW, powerPreference: 'high-performance' });
     this.renderer.setSize(window.innerWidth, window.innerHeight);
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, LOW ? 1.5 : 2));
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     document.body.appendChild(this.renderer.domElement);
@@ -873,22 +873,29 @@ export class Game {
     this.updateSound(dt);
   }
 
-  // Trade sharpness for smoothness when the GPU can't keep up.
+  // Trade sharpness for smoothness when the GPU can't keep up, and win it back
+  // when it can. A cut that doesn't speed anything up is undone: then the limit
+  // is elsewhere (a phone in low power mode, say), and blur would buy nothing.
   tuneResolution(raw) {
     if (raw > 0.5) return; // tab switch or a one-off stall
-    this.slow = (this.slow ?? 1 / 60) * 0.98 + raw * 0.02;
-    this.sinceTune = (this.sinceTune || 0) + 1;
-    const pr = this.renderer.getPixelRatio();
-    if (this.sinceTune <= 100 || this.slow <= 1 / 36) return;
-    // Resolution first, then the costliest effects, then resolution again.
-    const p = this.post;
-    if (pr > 1) this.renderer.setPixelRatio(Math.max(1, pr * 0.8));
-    else if (p && !this.noMirror) { this.noMirror = true; this.world.stopReflecting(); }
-    else if (p && p.ao) p.ao = p.shafts = false;
-    else if (pr > 0.7) this.renderer.setPixelRatio(Math.max(0.7, pr * 0.82));
-    else return;
-    p?.resize();
-    this.sinceTune = 0; this.slow = 1 / 60;
+    const t = this.tune ??= { avg: 1 / 60, n: 0, hold: 0, upAt: 0, rose: -1e9, max: this.renderer.getPixelRatio(), before: 0, undo: null };
+    t.avg = t.avg * 0.96 + Math.min(raw, 0.1) * 0.04;
+    if (++t.n < 75) return;
+    const now = performance.now(), pr = this.renderer.getPixelRatio(), p = this.post, w = this.world;
+    const sharp = (v) => { this.renderer.setPixelRatio(v); p?.resize(); t.n = 0; };
+    if (t.before) {
+      const helped = t.avg < t.before * 0.93; t.before = 0;
+      if (!helped) { t.undo(); t.n = 0; t.wait = Math.min((t.wait || 12500) * 2, 200000); t.hold = now + t.wait; return; }
+    }
+    if (t.avg > 1 / 38) {
+      if (now < t.hold) return;
+      const cut = (go, undo) => { t.before = t.avg; t.undo = undo; t.n = 0; go(); };
+      if (now - t.rose < 6000) t.upAt = now + 60000; else t.upAt = Math.max(t.upAt, now + 8000);
+      if (p && !this.noMirror) cut(() => { this.noMirror = true; w.stopReflecting(); }, () => { this.noMirror = false; });
+      else if (p && p.ao) cut(() => { p.ao = p.shafts = false; }, () => { p.ao = p.shafts = true; });
+      else if (pr > 1) cut(() => sharp(Math.max(1, pr - 0.25)), () => sharp(pr));
+      else if (!w.view.thin) cut(() => { w.view.thin = true; }, () => { w.view.thin = false; });
+    } else if (t.avg < 1 / 52 && pr < t.max && now > t.upAt) { t.rose = now; sharp(Math.min(t.max, pr + 0.25)); }
   }
 
   update(dt) {

@@ -5,7 +5,7 @@ import { mulberry32 } from './rng.js';
 import { LOW } from './quality.js';
 
 const tileable = (t, srgb) => {
-  t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 4;
+  t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 8;
   if (srgb) t.colorSpace = THREE.SRGBColorSpace;
   return t;
 };
@@ -202,16 +202,17 @@ export function gableGeo(w, h, d, tile = 2) {
 // Foliage keeps its authored normals on both faces; the stock double-sided
 // path flips them, which speckles leaf cards with black.
 export function softFoliage(mat, sway = 0) {
+  if (mat.map) mat.alphaToCoverage = true; // smooth leaf edges instead of a hard, shimmering cut
   mat.onBeforeCompile = (sh) => {
-    sh.uniforms.uTime = windTime;
-    sh.fragmentShader = sh.fragmentShader.replace('#include <normal_fragment_begin>',
+    sh.uniforms.uTime = windTime; sh.uniforms.uZoom = viewZoom;
+    sh.fragmentShader = 'uniform float uZoom;\n' + sh.fragmentShader.replace('#include <normal_fragment_begin>',
       'vec3 normal = normalize( vNormal );\nvec3 nonPerturbedNormal = normal;');
     // Mipmaps wash alpha out; keep the same share of leaf at every distance.
-    if (mat.map) sh.fragmentShader = sh.fragmentShader.replace('#include <alphatest_fragment>', 'diffuseColor.a = smoothstep(0., 1., (diffuseColor.a - mix(.5, .3, smoothstep(12., 70., length(vViewPosition)))) / max(fwidth(diffuseColor.a), .001) + .5);\n#include <alphatest_fragment>');
+    if (mat.map) sh.fragmentShader = sh.fragmentShader.replace('#include <alphatest_fragment>', 'diffuseColor.a = smoothstep(0., 1., (diffuseColor.a - mix(.5, .3, smoothstep(12., 70., length(vViewPosition) * uZoom))) / max(fwidth(diffuseColor.a), .001) + .5);\nif (diffuseColor.a < .02) discard;').replace('#include <opaque_fragment>', 'gl_FragColor = vec4(outgoingLight, diffuseColor.a);'); // alpha feeds the edge smoothing
     if (sway) addSway(sh, sway);
     addTranslucency(sh);
   };
-  mat.customProgramCacheKey = () => 'foliage2' + sway + !!mat.map;
+  mat.customProgramCacheKey = () => 'foliage3' + sway + !!mat.map;
   return mat;
 }
 // Subsurface scattering for leaves: sunlight that enters the far side of a thin
@@ -243,6 +244,9 @@ export function addRim(group, color, strength) {
   });
 }
 export const windTime = { value: 0 };
+// 1 to the naked eye, smaller through a scope: distance times this is how far
+// away a thing looks, so detail comes back when you zoom in on it.
+export const viewZoom = { value: 1 };
 export function addSway(sh, amount) {
   sh.uniforms.uTime = windTime;
   sh.vertexShader = 'uniform float uTime;\n' + sh.vertexShader.replace('#include <project_vertex>', `
@@ -284,7 +288,7 @@ export const sprigTex = once(() => {
   }
   const c = col.getImageData(0, 0, S, S).data, a = al.getImageData(0, 0, S, S).data, d = new Uint8Array(S * S * 4);
   for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) { const i = (y * S + x) * 4, o = ((S - 1 - y) * S + x) * 4; d[o] = c[i]; d[o + 1] = c[i + 1]; d[o + 2] = c[i + 2]; d[o + 3] = a[i]; }
-  const t = dataTex(d, S, S); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; return t;
+  const t = dataTex(d, S, S); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; return t;
 });
 
 /** Shrub made of sprig cards over a few lobes, dark core to bright tips. */

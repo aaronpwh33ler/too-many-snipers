@@ -110,7 +110,7 @@
   <div id="stick"><i></i></div>
   <button data-act="lock" class="tb hide-phase main"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 11V8a5 5 0 0 1 10 0v3M5 11h14v9H5z"/></svg><span>Lock in</span></button>
   <button data-act="jump" class="tb hide-phase"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 14l6-7 6 7M6 20l6-7 6 7"/></svg><span>Jump</span></button>
-  <button data-act="pose" class="tb hide-phase"><svg viewBox="0 0 24 24" aria-hidden="true" id="poseIcon"></svg><span id="poseNext">Crouch</span></button>
+  <button data-act="pose" class="tb hide-phase"><img id="poseIcon" src="./assets/ui/crouch.png" alt=""><span id="poseNext">Crouch</span></button>
   <button data-act="fire" class="tb snipe-phase main"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="7"/><path d="M12 2v6M12 16v6M2 12h6M16 12h6"/></svg><span>Fire</span></button>
   <button data-act="scope" class="tb snipe-phase"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="2.5"/></svg><span id="scopeWord">Scope</span></button>
   <button data-act="breath" class="tb snipe-phase scoped-only"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9h11a3 3 0 1 0-3-3M3 13h15a3 3 0 1 1-3 3M3 17h7"/></svg><span>Hold breath</span></button>
@@ -123,20 +123,9 @@
     <path id="wedgeCrouch" class="wedge" d="M269.5,81 A138,138 0 0 1 150,288 L150,202 A52,52 0 0 0 195,124 Z"/>
     <path id="wedgeProne"  class="wedge" d="M150,288 A138,138 0 0 1 30.5,81 L105,124 A52,52 0 0 0 150,202 Z"/>
 
-    <!-- stick-figure icons -->
-    <g class="icon">
-      <circle cx="150" cy="32" r="5"/><line x1="150" y1="38" x2="150" y2="60"/>
-      <line x1="150" y1="44" x2="141" y2="54"/><line x1="150" y1="44" x2="159" y2="54"/>
-      <line x1="150" y1="60" x2="144" y2="72"/><line x1="150" y1="60" x2="156" y2="72"/>
-    </g>
-    <g class="icon">
-      <circle cx="224" cy="160" r="5"/><line x1="224" y1="165" x2="232" y2="176"/>
-      <line x1="232" y1="176" x2="226" y2="186"/><line x1="226" y1="186" x2="238" y2="188"/>
-    </g>
-    <g class="icon">
-      <circle cx="52" cy="180" r="4.5"/><line x1="57" y1="181" x2="86" y2="181"/>
-      <line x1="72" y1="181" x2="78" y2="176"/>
-    </g>
+    <image class="icon" href="./assets/ui/stand.png" x="122" y="22" width="56" height="56"/>
+    <image class="icon" href="./assets/ui/crouch.png" x="198" y="138" width="50" height="50"/>
+    <image class="icon" href="./assets/ui/prone.png" x="38" y="138" width="62" height="50"/>
 
     <text id="lblStand"  class="wlbl" x="150" y="98"  text-anchor="middle">STAND</text>
     <text id="lblCrouch" class="wlbl" x="226" y="206" text-anchor="middle">CROUCH</text>

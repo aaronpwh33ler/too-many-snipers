@@ -28,7 +28,7 @@ export function preloadPropModels() {
   if (!propModelsPromise) {
     const loader = new GLTFLoader();
     const nature = new THREE.TextureLoader().loadAsync(new URL('../assets/props/nature.webp', import.meta.url).href).then((t) => {
-      t.flipY = false; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; natureTex = t;
+      t.flipY = false; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; natureTex = t;
       natureMat = softFoliage(new THREE.MeshLambertMaterial({ color: LOW ? 0xb4bd96 : 0xffffff, map: t, vertexColors: true, side: THREE.DoubleSide, alphaTest: 0.5 }), 0.006);
       return Promise.all(NATURE_KEYS.map((key) => loader.loadAsync(new URL(`../assets/props/${key}.glb`, import.meta.url).href).then(({ scene }) => {
         const near = scene.getObjectByName('near').geometry, far = scene.getObjectByName('far').geometry;

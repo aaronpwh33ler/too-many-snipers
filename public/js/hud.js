@@ -131,17 +131,12 @@ export function bindTouch(game, canvas) {
   $('btnPause').onclick = () => game.setPaused(true);
 }
 
-const FIGURE = {
-  stand: '<circle cx="12" cy="4" r="2"/><path d="M12 7v8M12 9l-4 4M12 9l4 4M12 15l-3 7M12 15l3 7"/>',
-  crouch: '<circle cx="11" cy="7" r="2"/><path d="M11 10l-1 6h6l1 6M10 16l-4 1 1 5M11 12l5 1"/>',
-  prone: '<circle cx="5" cy="15" r="2"/><path d="M8 16l7 1 7 2M9 16l-3 4M15 17l3-3"/>',
-};
 const last = {};
 /** Live labels on the touch buttons. Each one names what a tap will do. */
 export function touchState({ nextPose, scoped, zoom, bolt, breath }) {
   if (!isTouch) return;
   const put = (k, v, f) => { if (last[k] !== v) { last[k] = v; f(v); } };
-  put('pose', nextPose, (p) => { $('poseNext').textContent = { stand: 'Stand up', crouch: 'Crouch', prone: 'Go prone' }[p]; $('poseIcon').innerHTML = FIGURE[p]; });
+  put('pose', nextPose, (p) => { $('poseNext').textContent = { stand: 'Stand up', crouch: 'Crouch', prone: 'Go prone' }[p]; $('poseIcon').src = `./assets/ui/${p}.png`; });
   put('scoped', scoped, (v) => { document.body.classList.toggle('on-glass', v); $('scopeWord').textContent = v ? 'Lower' : 'Scope'; });
   put('zoom', zoom, (v) => { $('zoomWord').textContent = `Zoom ${v}`; });
   put('bolt', Math.round(bolt * 40) / 40, (v) => { const b = document.querySelector('[data-act=fire]'); b.style.setProperty('--p', v); b.classList.toggle('wait', v < 1); });
