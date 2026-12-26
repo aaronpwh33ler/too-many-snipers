@@ -264,6 +264,36 @@ export function buildGrass(group, bio, map, seed, { getHeight, slopeAt, bare }) 
   return chunks;
 }
 
+// Ferns at the foot of the trees. They join the grass list, so they share its
+// culling and get trodden flat around players; kept under grass-check height.
+export function buildFerns(group, seed, per, trees, tex, getHeight, waterY) {
+  if (!tex || !per) return [];
+  const r = mulberry32(seed ^ 0x3f21), P = [], N = [], U = [], C = [], I = [], chunks = [], cells = new Map();
+  for (let k = 0; k < 7; k++) {
+    const a = k / 7 * 6.283 + r() * 0.4, L = 0.75 + r() * 0.2, cs = Math.cos(a), sn = Math.sin(a), o = P.length / 3;
+    for (let i = 0; i < 4; i++) { const t = i / 3, d = L * t, y = 0.04 + 0.36 * Math.sin(t * 2.2) / 0.99, w = 0.27 * (i ? 1 : 0.7);
+      for (const s of [-1, 1]) { P.push(cs * d - sn * s * w, y - 0.03, sn * d + cs * s * w); N.push(cs * 0.3, 0.95, sn * 0.3); U.push((3 + 0.5 + s * 0.31) / 4, 1 - (0.02 + t * 0.96) / 2); const g = 0.5 + 0.65 * t; C.push(g, g, g * 0.9); } }
+    for (let i = 0; i < 3; i++) { const q = o + i * 2; I.push(q, q + 1, q + 3, q, q + 3, q + 2); }
+  }
+  const geo = new THREE.BufferGeometry(); geo.setIndex(I);
+  for (const [n, a, k] of [['position', P, 3], ['normal', N, 3], ['uv', U, 2], ['color', C, 3]]) geo.setAttribute(n, new THREE.Float32BufferAttribute(a, k));
+  const mat = softFoliage(new THREE.MeshLambertMaterial({ map: tex, vertexColors: true, side: THREE.DoubleSide, alphaTest: 0.5 })), base = mat.onBeforeCompile;
+  mat.onBeforeCompile = (sh) => { base(sh); sh.uniforms.uTr = { value: trample }; sh.vertexShader = 'uniform vec3 uTr[2];\n' + sh.vertexShader.replace('#include <project_vertex>', 'for (int k = 0; k < 2; k++) transformed.y *= mix(.18, 1., smoothstep(1.4, 2.8, distance(instanceMatrix[3].xyz, uTr[k])));\n#include <project_vertex>'); };
+  mat.customProgramCacheKey = () => 'fern';
+  for (const t of trees) for (let i = 0; i < per; i++) {
+    const a = r() * 6.283, d = (1.1 + r() * 1.9) * (t.scale || 1), x = t.x + Math.cos(a) * d, z = t.z + Math.sin(a) * d, y = getHeight(x, z), s = 0.75 + r() * 0.3, turn = r() * 6.283;
+    if (y < waterY + 1) continue;
+    const k = Math.floor(x / 44) + ',' + Math.floor(z / 44); if (!cells.has(k)) cells.set(k, []); cells.get(k).push([x, y, z, s, turn]);
+  }
+  const m = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), c = new THREE.Color();
+  for (const list of cells.values()) {
+    const im = new THREE.InstancedMesh(geo, mat, list.length);
+    list.forEach(([x, y, z, s, turn], i) => { im.setMatrixAt(i, m.compose(new THREE.Vector3(x, y, z), q.setFromAxisAngle(up, turn), new THREE.Vector3(s, s, s))); im.setColorAt(i, c.setRGB(0.95 + s * 0.35, 1.15, 0.75)); });
+    im.computeBoundingSphere(); im.receiveShadow = true; im.matrixAutoUpdate = false; im.visible = false; group.add(im); chunks.push({ im, n: list.length, c: im.boundingSphere.center });
+  }
+  return chunks;
+}
+
 // Low-poly forest on the hills beyond the arena.
 export function buildFarForest(group, bio, map, seed, getHeight, slopeAt) {
   const r = mulberry32(seed ^ 0x51ab), g = new THREE.BufferGeometry(), P = [], cone = (y, rad, h) => { for (let i = 0; i < 6; i++) { const a = i / 6 * 6.283, b = (i + 1) / 6 * 6.283; P.push(Math.cos(b) * rad, y, Math.sin(b) * rad, Math.cos(a) * rad, y, Math.sin(a) * rad, 0, y + h, 0); } };
@@ -295,9 +325,9 @@ export function groundMaterial(mapId, bio, map, getTex, getRelief) {
   mat.onBeforeCompile = (sh) => {
     sh.uniforms.rk = { value: getRockPaint() }; if (HI) sh.uniforms.rr = { value: getRockRelief() };
     G.tex.forEach((t, i) => { if (i === 2) return; sh.uniforms['t' + i] = { value: getTex(t) }; if (HI) sh.uniforms['r' + i] = { value: getRelief(t) }; });
-    Object.assign(sh.uniforms, { tint: { value: G.tint.map((c) => new THREE.Vector3(...c)) }, uP: { value: G.patch }, uWater: { value: map.waterY }, uSnow: { value: bio.snowY * map.scale }, uPud: { value: bio.puddles }, uTime: windTime });
+    Object.assign(sh.uniforms, { tint: { value: G.tint.map((c) => new THREE.Vector3(...c)) }, uP: { value: G.patch }, uWater: { value: map.waterY }, uSnow: { value: bio.snowY * map.scale }, uPud: { value: bio.puddles }, uMud: { value: bio.mud || 0 }, uSkyH: { value: rgb(bio.sky.horizon) }, uSkyT: { value: rgb(bio.sky.mid) }, uTime: windTime });
     sh.vertexShader = 'attribute vec3 mask; varying vec3 vMask; varying vec3 vWp; varying vec3 vWn;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n vMask = mask; vWp = position; vWn = normal;');
-    sh.fragmentShader = `${HI ? 'uniform sampler2D r0,r1,r3,r4; uniform highp sampler2DArray rr;' : ''} uniform float uPud, uTime; float gRough = .92; vec3 gBend = vec3(0.);
+    sh.fragmentShader = `${HI ? 'uniform sampler2D r0,r1,r3,r4; uniform highp sampler2DArray rr;' : ''} uniform float uPud, uMud, uTime; uniform vec3 uSkyH, uSkyT; float gPud = 0.; float gRough = .92; vec3 gBend = vec3(0.);
       uniform highp sampler2DArray rk; uniform sampler2D t0,t1,t3,t4; uniform vec3 tint[5]; uniform float uP,uWater,uSnow; varying vec3 vMask, vWp, vWn;
       float gh(vec2 p){ p = fract(p*vec2(123.34,456.21)); p += dot(p,p+45.32); return fract(p.x*p.y); }
       float gn(vec2 p){ vec2 i=floor(p), f=fract(p); f=f*f*(3.0-2.0*f); return mix(mix(gh(i),gh(i+vec2(1,0)),f.x),mix(gh(i+vec2(0,1)),gh(i+vec2(1,1)),f.x),f.y); }
@@ -346,16 +376,19 @@ ${ROCK_MASK}
       col = mix(col, E * (1. - .4*joint) * (.86+.24*n2), slab * (1. - .35*smoothstep(.62,.8,n2)));
       float rd = smoothstep(.36,.62, vMask.x + (n3-.5)*.4 + (n2-.5)*.15);
       col = mix(col, D * (.86+.25*n2), rd);
+      // Wet, rutted paths: two worn tracks either side of the crown.
+      float level = 1. - smoothstep(.02, .07, steep), mud = uMud * rd * smoothstep(.36, .56, n1*.62 + n2*.38 + level*.10), rut = uMud * rd * smoothstep(.62,.78,vMask.x) * (1. - smoothstep(.86,.97,vMask.x)) * (.6 + .4*n3);
+      col = mix(col, mix(vec3(lum(col)), col, .72) * vec3(.52,.47,.43), mud * .85); col *= 1. - .34 * rut;
       float cl = smoothstep(.17,.34, steep + (n2-.5)*.12 + (lum(C)-.25)*.12);
       col = mix(col, C, cl);
       float snow = smoothstep(uSnow-10., uSnow+22., vWp.y + (n1-.5)*18. + (n2-.5)*10.) * (1. - smoothstep(.26,.5,steep + (n3-.5)*.12));
       col = mix(col, vec3(.86,.9,.95), snow);
       float damp = 1. - smoothstep(uWater-.1, uWater+.9 + n2*.5, vWp.y);
       col *= 1. - .42 * damp;
-      gRough = mix(.95, .8, cl); gRough = mix(gRough, .78, max(slab, rd * step(.1, uPud)) * (1.-cl)); gRough = mix(gRough, .6, snow); gRough = mix(gRough, .22, damp);
+      gRough = mix(.95, .8, cl); gRough = mix(gRough, .78, max(slab, rd * step(.1, uPud)) * (1.-cl)); gRough = mix(gRough, .76, max(mud, rut * .6) * (1.-cl)); gRough = mix(gRough, .6, snow); gRough = mix(gRough, .22, damp);
       // Standing water collects in low spots of paved ground.
-      float pud = uPud * smoothstep(.60, .70, n1*.55 + gn(vWp.xz*.11+40.)*.45 + (n3-.5)*.05) * max(slab, rd) * (1. - smoothstep(.01, .04, steep));
-      col *= 1. - .55 * smoothstep(.0, .3, pud); gRough = mix(gRough, .04, smoothstep(.12, .3, pud));
+      float pud = uPud * smoothstep(.60 - uMud*.05, .70 - uMud*.05, n1*.55 + gn(vWp.xz*.11+40.)*.45 + (n3-.5)*.05 + rut*.10) * max(slab, rd) * (1. - smoothstep(.01, .04, steep));
+      col *= 1. - .55 * smoothstep(.0, .3, pud); gRough = mix(gRough, .09, smoothstep(.12, .3, pud)); gPud = smoothstep(.12, .4, pud);
       float sub = uWater - vWp.y;
       if (sub > 0.) col *= 1. + 3.4 * caustic(vWp.xz * .8) * smoothstep(0., .25, sub) * exp(-sub * .22) * (1. - smoothstep(60., 200., dist));
       ${HI ? `{ float nearN = (1. - smoothstep(45., 150., dist)) * (1. - smoothstep(.1, .3, pud)) * (1. - .8 * damp); // relief from the painted tiles
@@ -372,7 +405,9 @@ ${ROCK_MASK}
         vec3 r1 = cross(dpy, normal), r2 = cross(normal, dpx); float det = dot(dpx, r1);
         vec3 gr = sign(det) * (bx * r1 + by * r2);
         normal = normalize(abs(det) * normal - gr * .4 * (1. - smoothstep(6., 45., dist)) * (1.-snow)); }`).replace('#include <roughnessmap_fragment>', 'float roughnessFactor = gRough;');
+    if (LOW) sh.fragmentShader = sh.fragmentShader.replace('#include <opaque_fragment>', `{ float dn = max(normalize(cameraPosition - vWp).y, 0.); outgoingLight = mix(outgoingLight, mix(uSkyH, uSkyT, dn) * .62, gPud * (.16 + .5 * pow(1. - dn, 2.))); }
+#include <opaque_fragment>`);
   };
-  mat.customProgramCacheKey = () => 'tms-ground4' + LOW;
+  mat.customProgramCacheKey = () => 'tms-ground5' + LOW;
   return mat;
 }

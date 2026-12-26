@@ -75,11 +75,13 @@ bundler, no npm dependencies beyond `ws`.
 | `public/js/hud.js`, `public/ui.css` | HUD, compass, scope, touch controls; all interface styling. |
 | `public/js/rigged.js` | Character and rifle GLBs, fetched on demand. |
 | `public/editor/` | The map editor. |
+| `tools/blender/` | Builds the pine, golden tree, log and their shared leaf sheet: `bake.py <dir> <card>` for each card, `atlas.py <dir> <nature.webp>`, `trees.py <dir>`. Needs `pip install bpy`. |
 | `public/js/soldier.js` | Low-poly character mannequin + rifle models. Pose height reference table. Gun & color catalogs. |
 | `public/js/bot.js` | The AI opponent: scan → detect → aim → fire, with difficulty presets. |
 | `public/js/rng.js` | `mulberry32` seeded PRNG + value-noise `fbm`. The source of all determinism. |
 | `public/js/net.js` | Two-player link: WebSocket relay or direct WebRTC. |
 | `public/js/audio.js` | Recorded sounds from `public/assets/sfx/` (sources in its `CREDITS.txt`), placed in 3D with map echo and sound-travel delay. |
+| `public/js/air.js` | Light shafts, river mist and drifting leaves (Canyon, set by `air` in `terrain-gen.js`). Fades out through a scope. |
 | `public/js/settings.js` | Volume and look speed, kept in the browser. |
 | `public/lib/three.module.js` | Three.js r160, vendored. |
 

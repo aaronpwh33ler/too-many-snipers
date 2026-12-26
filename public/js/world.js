@@ -10,12 +10,13 @@
 
 import * as THREE from 'three';
 import { mulberry32, makeNoise } from './rng.js';
-import { CATALOG, buildProp, paintRocks } from './props-catalog.js';
+import { CATALOG, buildProp, paintRocks, natureTexture } from './props-catalog.js';
 import { BIOMES, makeLandform, sstep, clamp, lerp } from './terrain-gen.js';
 import { generateProps } from './mapgen.js';
 import { getTerrainTex, getTerrainRelief, terrainTexturesReady } from './terrain-textures.js';
-import { LOW, buildLights, buildSky, buildWater, batchProps, buildGrass, buildFarForest, groundMaterial, simplified, skyEnvironment, trample } from './scenery.js';
+import { LOW, buildLights, buildSky, buildWater, batchProps, buildGrass, buildFerns, buildFarForest, groundMaterial, simplified, skyEnvironment, sunVector, trample } from './scenery.js';
 import { windTime } from './prop-kit.js';
+import { buildAir } from './air.js';
 import { PARTS } from './body.js';
 import { POSE_HEIGHTS } from './soldier.js';
 
@@ -325,9 +326,11 @@ export function buildWorld(seed, mapId = 'canyon', level = null) {
     for (const o of [water, ...grass.map((g) => g.im)]) if (o) { group.remove(o); if (o.dispose) o.dispose(); }
     water = buildWater(group, bio, map, getHeight, land.riverX);
     grass = buildGrass(group, bio, map, seed, { getHeight, slopeAt, bare });
+    if (bio.air) grass.push(...buildFerns(group, seed, LOW ? 1 : bio.air.ferns, placed.filter((p) => p.type === 'pine' || p.type === 'cityTree'), natureTexture(), getHeight, map.waterY));
     sun.shadow.needsUpdate = true;
   }
   refreshScenery();
+  const air = buildAir(group, bio, map, seed, { trees: placed, getHeight, riverX: land.riverX, sun: sunVector(bio) });
 
   // ---------------- Queries ----------------
   const ray = new THREE.Raycaster(), _d = new THREE.Vector3(), _o = new THREE.Vector3();
@@ -526,6 +529,7 @@ export function buildWorld(seed, mapId = 'canyon', level = null) {
     // Apparent distance: a 9x scope makes a far hillside "near" again.
     const zoom = Math.tan(camera.fov * Math.PI / 360) / 0.7, p = camera.position;
     for (const l of lods) { const near = Math.max(0, p.distanceTo(l.c) - l.r) * zoom < (LOW ? 26 : 62); if (l.hi.visible !== near) { l.hi.visible = near; l.lo.visible = !near; } }
+    air.update(camera);
     const reach = LOW ? 48 : 95;
     for (const g of grass) {
       const d = Math.max(0, p.distanceTo(g.c) - 14) * zoom;
@@ -559,7 +563,7 @@ export function buildWorld(seed, mapId = 'canyon', level = null) {
     const pl = new THREE.Plane(new THREE.Vector3(0, 1, 0), -(y + 0.05)).applyMatrix4(cam.matrixWorldInverse), c = new THREE.Vector4(pl.normal.x, pl.normal.y, pl.normal.z, pl.constant), P = cam.projectionMatrix.elements;
     const q = new THREE.Vector4((Math.sign(c.x) + P[8]) / P[0], (Math.sign(c.y) + P[9]) / P[5], -1, (1 + P[10]) / P[14]);
     c.multiplyScalar(2 / c.dot(q)); P[2] = c.x; P[6] = c.y; P[10] = c.z + 1; P[14] = c.w;
-    const off = [water, ...grass.map((g) => g.im), ...hide].filter((o) => o && o.visible), swap = lods.filter((l) => l.hi.visible);
+    const off = [water, ...air.all, ...grass.map((g) => g.im), ...hide].filter((o) => o && o.visible), swap = lods.filter((l) => l.hi.visible);
     for (const o of off) o.visible = false;
     for (const l of swap) { l.hi.visible = false; l.lo.visible = true; }
     const auto = renderer.shadowMap.autoUpdate; renderer.shadowMap.autoUpdate = false;

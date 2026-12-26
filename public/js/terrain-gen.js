@@ -19,7 +19,8 @@ export const sstep = (v, lo, hi) => {
 
 export const BIOMES = {
   canyon: {
-    mist: 0.0013, puddles: 0.0,
+    mist: 0.0013, puddles: 0.9, mud: 1,
+    air: { shafts: 46, mist: 26, leaves: 90, ferns: 2 }, // light shafts by trees, river mist, falling leaves, ferns per tree
     stone: [1, 0.98, 0.94],
     waterY: -13, water: { deep: 0x174a5c, shallow: 0x4fa3a0, foam: 0.9 },
     sun: { az: 0.62, el: 0.62, color: 0xffe2b8, power: 3.3 },
