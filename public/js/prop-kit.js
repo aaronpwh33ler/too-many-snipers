@@ -322,25 +322,7 @@ export function shrubGeo(seed, { lobes = 4, cards = 62, spread = 0.62, leaf = 0.
   return g;
 }
 
-// ---------------- Painted detail laid over the tree and rock models ----------------
-// Strokes that read as needles or layered leaves up close and fade out far away.
-const strokes = (kind) => once(() => {
-  const S = 512, cv = document.createElement('canvas'); cv.width = cv.height = S; const g = cv.getContext('2d'), r = mulberry32(kind === 'needle' ? 5 : 6);
-  g.fillStyle = '#505050'; g.fillRect(0, 0, S, S);
-  const rows = kind === 'needle' ? 26 : 15, per = kind === 'needle' ? 34 : 15;
-  for (let y = 0; y < rows; y++) for (let k = 0; k < per; k++) {
-    const x = (k + r() + (y % 2) * 0.5) * S / per, py = (y + r() * 0.7) * S / rows, a = (r() - 0.5) * (kind === 'needle' ? 0.9 : 1.1), v = 105 + r() * 125, L = S / rows * (kind === 'needle' ? 2.5 : 2.1), W = kind === 'needle' ? 3.4 : S / per * 0.42;
-    for (const ox of [0, -S, S]) for (const oy of [0, -S]) {
-      g.save(); g.translate(x + ox, py + oy); g.rotate(a);
-      const f = g.createLinearGradient(0, 0, 0, L); f.addColorStop(0, `rgb(${v * 0.5},${v * 0.5},${v * 0.5})`); f.addColorStop(1, `rgb(${v},${v},${v})`);
-      g.beginPath(); g.moveTo(0, 0); g.quadraticCurveTo(W * 1.3, L * 0.5, 0, L); g.quadraticCurveTo(-W * 1.3, L * 0.5, 0, 0); g.fillStyle = f; g.fill();
-      if (kind !== 'needle') { g.lineWidth = 1.2; g.strokeStyle = 'rgba(20,20,20,.45)'; g.stroke(); g.strokeStyle = 'rgba(255,255,255,.35)'; g.beginPath(); g.moveTo(0, 2); g.lineTo(0, L * 0.85); g.stroke(); }
-      g.restore();
-    }
-  }
-  return tileable(new THREE.CanvasTexture(cv));
-});
-const needles = strokes('needle'), foliage = strokes('leaf');
+// ---------------- Painted detail laid over the rock models ----------------
 const WORLD_VARYINGS = `
   { vec4 lw = vec4(position, 1.); vec3 ln = normal;
     #ifdef USE_INSTANCING
@@ -352,19 +334,6 @@ const TRIPLANAR = 'vec3 tw = pow(abs(normalize(vLn)), vec3(4.)); tw /= tw.x + tw
 const EMBOSS = (h, k) => `#include <normal_fragment_maps>
   { vec3 dpx = dFdx(-vViewPosition), dpy = dFdy(-vViewPosition); float bx = dFdx(${h}), by = dFdy(${h}); vec3 e1 = cross(dpy, normal), e2 = cross(normal, dpx); float det = dot(dpx, e1);
     vec3 gr = sign(det) * (bx * e1 + by * e2); normal = normalize(abs(det) * normal - gr * ${k} * detailFade); }`;
-export function leafDetail(sh, kind) {
-  sh.uniforms.uLeafT = { value: (kind === 'needle' ? needles : foliage)() };
-  sh.vertexShader = 'varying vec3 vLw, vLn;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>' + WORLD_VARYINGS);
-  const s = kind === 'needle' ? '.62' : '.8';
-  sh.fragmentShader = 'uniform sampler2D uLeafT; varying vec3 vLw, vLn; float leafH = 0., detailFade = 0.;\n' + sh.fragmentShader.replace('#include <map_fragment>', `#include <map_fragment>
-    { ${TRIPLANAR} vec3 q = vLw * ${s}; detailFade = 1. - smoothstep(30., 110., length(vViewPosition));
-      float d = texture2D(uLeafT, q.zy).r * tw.x + texture2D(uLeafT, q.xy).r * tw.z + texture2D(uLeafT, q.xz).r * tw.y;
-      vec3 b = diffuseColor.rgb; float leafy = max(smoothstep(.0, .05, b.g - b.r), smoothstep(.22, .4, b.r)); // leaves, not bark
-      float broad = texture2D(uLeafT, q.xy * .09 + q.zy * .07).r;                                             // big soft patches of tone
-      diffuseColor.rgb *= mix(1., mix(.42, 1.75, smoothstep(.12, .85, d)), leafy * mix(.35, 1., detailFade));
-      diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.32, 1.12, .62), leafy * smoothstep(.45, .7, broad) * .55);
-      leafH = d * leafy; }`).replace('#include <normal_fragment_maps>', EMBOSS('leafH', '.05'));
-}
 /** Paint boulders with the same three noise-mixed rocks as the cliffs. */
 export function rockDetail(sh, paint, maskGLSL) {
   sh.uniforms.rk = { value: paint };

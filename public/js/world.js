@@ -10,7 +10,7 @@
 
 import * as THREE from 'three';
 import { mulberry32, makeNoise } from './rng.js';
-import { CATALOG, buildProp, enableSway } from './props-catalog.js';
+import { CATALOG, buildProp, paintRocks } from './props-catalog.js';
 import { BIOMES, makeLandform, sstep, clamp, lerp } from './terrain-gen.js';
 import { generateProps } from './mapgen.js';
 import { getTerrainTex, getTerrainRelief, terrainTexturesReady } from './terrain-textures.js';
@@ -294,7 +294,7 @@ export function buildWorld(seed, mapId = 'canyon', level = null) {
   const props = level && Array.isArray(level.props) ? level.props.filter((p) => CATALOG[p.type]) : dress();
   let lods = [], batched = [];
   {
-    enableSway();
+    paintRocks();
     levelGround(props);
     refreshMesh();
     const bag = [];

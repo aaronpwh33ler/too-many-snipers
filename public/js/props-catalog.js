@@ -6,7 +6,7 @@
 
 import * as THREE from 'three';
 import { mulberry32 } from './rng.js';
-import { surf, box, part, boxGeo, gableGeo, shrubGeo, softFoliage, addSway, addTranslucency, sprigTex, leafDetail, rockDetail, ENV } from './prop-kit.js';
+import { surf, box, part, boxGeo, gableGeo, shrubGeo, softFoliage, sprigTex, rockDetail, ENV } from './prop-kit.js';
 import { LOW } from './quality.js';
 import { getRockPaint, ROCK_MASK, terrainTexturesReady } from './terrain-textures.js';
 import { GLTFLoader } from '../lib/GLTFLoader.js';
@@ -15,14 +15,30 @@ import { GLTFLoader } from '../lib/GLTFLoader.js';
 // When a model is loaded, its builder returns a scaled clone instead of the
 // procedural placeholder. IMPORTANT: each builder draws the exact same rand()
 // sequence on both paths — multiplayer determinism depends on the call order.
-const MODEL_KEYS = ['pine', 'deadTree', 'cityTree', 'rock', 'rockCluster', 'crates', 'barrel', 'platform'];
+const MODEL_KEYS = ['deadTree', 'rock', 'rockCluster', 'crates', 'barrel', 'platform'];
+// Trees and logs built in Blender (tools/blender): leaf cards that share one
+// painted sheet, each with an authored far version.
+const NATURE_KEYS = ['pine', 'cityTree', 'log'];
+let natureMat = null, natureTex = null;
+export const natureTexture = () => natureTex;
 const propModels = {}; // key -> normalized template (grounded at y=0, centered)
 let propModelsPromise = null;
 
 export function preloadPropModels() {
   if (!propModelsPromise) {
     const loader = new GLTFLoader();
-    propModelsPromise = Promise.all(MODEL_KEYS.map((key) =>
+    const nature = new THREE.TextureLoader().loadAsync(new URL('../assets/props/nature.webp', import.meta.url).href).then((t) => {
+      t.flipY = false; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; natureTex = t;
+      natureMat = softFoliage(new THREE.MeshLambertMaterial({ color: LOW ? 0xb4bd96 : 0xffffff, map: t, vertexColors: true, side: THREE.DoubleSide, alphaTest: 0.5 }), 0.006);
+      return Promise.all(NATURE_KEYS.map((key) => loader.loadAsync(new URL(`../assets/props/${key}.glb`, import.meta.url).href).then(({ scene }) => {
+        const near = scene.getObjectByName('near').geometry, far = scene.getObjectByName('far').geometry;
+        near.userData.cards = true; near.userData.far = far; near.computeBoundingBox();
+        const wrap = new THREE.Group(); wrap.add(new THREE.Mesh(near, natureMat));
+        wrap.userData.size = near.boundingBox.getSize(new THREE.Vector3());
+        propModels[key] = wrap;
+      })));
+    }).catch((e) => console.warn('[props] nature models failed, using procedural:', e));
+    propModelsPromise = Promise.all([nature, ...MODEL_KEYS.map((key) =>
       loader.loadAsync(new URL(`../assets/props/${key}.glb`, import.meta.url).href).then((gltf) => {
         const scene = gltf.scene;
         scene.updateMatrixWorld(true);
@@ -45,7 +61,7 @@ export function preloadPropModels() {
         wrap.userData.size = box.getSize(new THREE.Vector3());
         propModels[key] = wrap;
       }).catch((e) => console.warn('[props] model failed, using procedural:', key, e))
-    ));
+    )]);
   }
   return propModelsPromise;
 }
@@ -478,6 +494,7 @@ export function makeOutcrop(rand) {
 }
 const TRUNK = new THREE.CylinderGeometry(0.3, 0.42, 5.4, 10), STUB = new THREE.CylinderGeometry(0.07, 0.12, 0.8, 6), STUMP = new THREE.CylinderGeometry(0.42, 0.6, 0.75, 10), RING = new THREE.CylinderGeometry(0.4, 0.4, 0.04, 10);
 export function makeLog() {
+  const inst = modelInstance('log'); if (inst) { const w = new THREE.Group(); w.add(inst); return w; }
   const g = new THREE.Group(), b = surf(0x7a5d43, 'planks');
   part(g, TRUNK, b, 0, 0.36, 0, 0, 0, Math.PI / 2 + 0.02); part(g, STUB, b, 0.9, 0.8, 0.1, 0.3, 0, -0.5); part(g, STUB, b, -1.2, 0.55, 0.4, 1.2, 0, 0.2);
   return g;
@@ -567,14 +584,8 @@ export function buildProp(type, seed) {
   return made.isObject3D ? { g: made, r: 0 } : made;
 }
 
-// Painted GLBs get a light breeze; the shared materials are patched once.
-export function enableSway() {
-  for (const key of ['pine', 'cityTree']) propModels[key]?.traverse((o) => {
-    if (!o.isMesh || o.material.userData.sway) return;
-    o.material.userData.sway = true;
-    o.material.onBeforeCompile = (sh) => { addSway(sh, 0.006); addTranslucency(sh, 0.8); leafDetail(sh, key === 'pine' ? 'needle' : 'leaf'); };
-    o.material.customProgramCacheKey = () => 'tree-sway' + key;
-  });
+// Boulders take the same painted rock as the cliffs; patched once.
+export function paintRocks() {
   if (terrainTexturesReady()) for (const key of ['rock', 'rockCluster']) propModels[key]?.traverse((o) => {
     if (!o.isMesh || o.material.userData.painted) return;
     o.material.userData.painted = true;

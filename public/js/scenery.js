@@ -204,8 +204,8 @@ export function batchProps(group, meshes, stoneTint) {
       return finish(im);
     };
     const hi = make(geometry), tris = (geometry.index ? geometry.index.count : geometry.attributes.position.count) / 3;
-    if (tris > 900) {
-      chunks.push({ hi, lo: make(simplified(geometry)), c: hi.boundingSphere.center, r: hi.boundingSphere.radius });
+    if (geometry.userData.far || tris > 900) {
+      chunks.push({ hi, lo: make(geometry.userData.far || simplified(geometry)), c: hi.boundingSphere.center, r: hi.boundingSphere.radius });
     }
   }
   for (const list of merge.values()) finish(mergeMeshes(list.map((m) => m.mesh)));

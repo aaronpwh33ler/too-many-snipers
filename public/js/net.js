@@ -4,7 +4,7 @@
 //           service. This is what makes friend matches work on static hosting.
 // Only setup goes through PeerJS; game traffic flows between the players.
 
-const PREFIX = 'too-many-snipers-5-'; // bump when old and new builds can't play together
+const PREFIX = 'too-many-snipers-6-'; // bump when old and new builds can't play together
 const LETTERS = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
 const newCode = () => Array.from({ length: 4 }, () => LETTERS[(Math.random() * LETTERS.length) | 0]).join('');
 
