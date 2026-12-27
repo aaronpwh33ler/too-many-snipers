@@ -197,6 +197,7 @@ export function batchProps(group, meshes, stoneTint) {
     const make = (geo) => {
       const im = new THREE.InstancedMesh(geo, material, list.length);
       list.forEach(({ mesh, tint, kind }, i) => {
+        (mesh.userData.drawn ??= []).push({ o: im, i });
         im.setMatrixAt(i, mesh.matrixWorld);
         im.setColorAt(i, c.setRGB(1 + tint * 0.16, 1 + tint * 0.1, 1 - tint * 0.12).multiplyScalar(0.93 + Math.abs(tint) * 0.12).multiply(kind === 'pine' ? leafy : kind === 'stone' ? stone : white));
       });
@@ -208,8 +209,26 @@ export function batchProps(group, meshes, stoneTint) {
       chunks.push({ hi, lo: make(geometry.userData.far || simplified(geometry)), c: hi.boundingSphere.center, r: hi.boundingSphere.radius });
     }
   }
-  for (const list of merge.values()) finish(mergeMeshes(list.map((m) => m.mesh)));
+  for (const list of merge.values()) {
+    const o = finish(mergeMeshes(list.map((m) => m.mesh))); let from = 0;
+    for (const { mesh: { geometry: g, userData } } of list) { const count = g.index ? g.index.count : g.attributes.position.count; (userData.drawn ??= []).push({ o, from, count }); from += count; }
+  }
   return chunks;
+}
+
+// Take single props out of the batches they were drawn into. Returns the undo.
+export function hideDrawn(meshes) {
+  const undo = [], none = new THREE.Matrix4().makeScale(0, 0, 0);
+  for (const mesh of meshes) for (const { o, i, from, count } of mesh.userData.drawn || []) {
+    if (from === undefined) {
+      const was = new THREE.Matrix4(); o.getMatrixAt(i, was); o.setMatrixAt(i, none); o.instanceMatrix.needsUpdate = true;
+      undo.push(() => { o.setMatrixAt(i, was); o.instanceMatrix.needsUpdate = true; });
+    } else {
+      const p = o.geometry.attributes.position, was = p.array.slice(from * 3, (from + count) * 3); p.array.fill(0, from * 3, (from + count) * 3); p.needsUpdate = true;
+      undo.push(() => { p.array.set(was, from * 3); p.needsUpdate = true; });
+    }
+  }
+  return () => { for (const f of undo.reverse()) f(); undo.length = 0; };
 }
 
 // ---------------- Grass ----------------

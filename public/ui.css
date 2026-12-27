@@ -141,11 +141,11 @@ button { cursor: pointer; background: none; border: 0; }
 /* ---------- Match end ---------- */
 .finale #hud, .finale #touch, .finale #scope { display: none; }
 #matchEnd { --go: 0s; background: linear-gradient(90deg, rgba(10, 11, 8, .82), rgba(10, 11, 8, .4) 38%, transparent 62%) no-repeat; overflow: hidden; }
-#matchEnd.win { --go: 1.3s; } /* after the quick cuts: see endscene.js */
+#matchEnd.win { --go: 1.66s; } /* after the quick cuts: see endscene.js */
 #matchEnd.lose { background: linear-gradient(90deg, rgba(12, 14, 18, .88), rgba(12, 14, 18, .42) 40%, rgba(12, 14, 18, .04) 66%); } .finale.lost > canvas { filter: saturate(.5) brightness(1); }
-#endFlash { position: absolute; inset: 0; background: #fff3d6; opacity: 0; pointer-events: none; animation: flash .45s ease-out, cut .16s ease-out .59s, cut .16s ease-out 1.13s, cut .5s ease-out 1.95s; } .lose #endFlash { background: #0a0b0d; animation-duration: 1.5s; }
+#endFlash { position: absolute; inset: 0; background: #fff3d6; opacity: 0; pointer-events: none; animation: flash .45s ease-out, cut .16s ease-out .69s, cut .16s ease-out 1.38s, cut .5s ease-out 2.31s; } .lose #endFlash { background: #0a0b0d; animation-duration: 1.5s; }
 @keyframes cut { from { opacity: .55; } to { opacity: 0; } }
-#matchEnd.win { animation: shade .5s ease-out 1.75s both; } @keyframes shade { from { background-size: 0 100%; } }
+#matchEnd.win { animation: shade .5s ease-out 2.11s both; } @keyframes shade { from { background-size: 0 100%; } }
 @keyframes flash { from { opacity: 1; } to { opacity: 0; } }
 #endBox { position: absolute; left: max(clamp(24px, 5.5vw, 100px), env(safe-area-inset-left)); bottom: max(clamp(24px, 9vh, 90px), var(--b)); width: min(480px, 46vw); display: grid; gap: clamp(14px, 2.6vh, 24px); }
 #matchResult { position: relative; justify-self: start; display: flex; font-size: clamp(88px, 13.5vw, 212px); font-weight: 700; line-height: .95; letter-spacing: -.01em; text-transform: uppercase; }

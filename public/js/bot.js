@@ -48,7 +48,7 @@ export class Bot {
   }
 
   // Choose a hiding spot: sample candidates, keep ones that are findable
-  // (exposure >= 2 sample-eyes) but prefer the sneakiest of those.
+  // (exposure >= 2 sample-eyes, not down a slit) but prefer the sneakiest of those.
   pickSpot() {
     const { world } = this.game;
     let best = null, bestScore = Infinity;
@@ -57,7 +57,7 @@ export class Bot {
       const exp = world.exposureCount(p, -this.sideSign, POSE_HEIGHTS[this.pose].head);
       if (exp < 2) continue; // would be too hidden — illegal spot
       const score = exp + Math.random() * 2; // low exposure wins, with variety
-      if (score < bestScore) { bestScore = score; best = p; }
+      if (score < bestScore && this.game.openSpot({ pos: p, pose: this.pose }, -this.sideSign)) { bestScore = score; best = p; }
     }
     if (!best) best = world.randomPointOnSide(this.sideSign); // fallback: wherever
     this.spot = best;

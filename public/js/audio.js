@@ -145,7 +145,7 @@ export function lockIn() { play('lock', { gain: 0.5 }); }
 // Music: a low drone in the menu, slow suspense under the match, a march for the
 // winner. One piece at a time, cross-faded; only the current one stays decoded.
 // Loops carry half a second of padding either side. Sound starts on the first tap.
-const TUNES = { menu: { file: 'menuDrone', level: 0.55, loop: [0.5, 72.5] }, match: { file: 'matchTension', level: 0.62, loop: [0.5, 117.832] }, victory: { file: 'victory', level: 0.5 } };
+const TUNES = { menu: { file: 'menuDrone', level: 0.55, loop: [0.5, 72.5] }, match: { file: 'matchTension', level: 0.62, loop: [0.5, 117.832] }, victory: { file: 'victory', level: 0.27, loop: [2.5577, 32.0961], hit: true } };
 let tune = null, tuneWanted = null, moodNow = 1;
 const tuneLevel = () => settings.music * (tune ? tune.level : 0) * (tune?.name === 'match' ? moodNow : 1);
 const fade = (to, time) => { if (!tune) return; const g = tune.g.gain, t = ctx.currentTime; g.cancelScheduledValues(t); g.setTargetAtTime(to, t, time); };
@@ -161,15 +161,13 @@ export async function music(name) {
   if (tuneWanted !== name) return;
   const src = c.createBufferSource(), g = c.createGain(); src.buffer = b;
   if (T.loop) { src.loop = true; [src.loopStart, src.loopEnd] = T.loop; }
-  g.gain.value = 0; src.connect(g).connect(duck); src.start(0, T.loop ? 0.5 : 0); tune = { src, g, name, level: T.level };
-  const rise = () => { if (tune?.src === src) fade(tuneLevel(), T.loop ? 1.6 : 0.01); };
+  g.gain.value = 0; src.connect(g).connect(duck); src.start(0, T.hit ? 0 : 0.5); tune = { src, g, name, level: T.level };
+  const rise = () => { if (tune?.src === src) fade(tuneLevel(), T.hit ? 0.01 : 1.6); if (T.hit) g.gain.setTargetAtTime(tuneLevel() * 0.5, c.currentTime + 9, 2.5); }; // then sits back under the results
   if (c.state === 'running') rise(); else c.addEventListener('statechange', function up() { if (c.state === 'running') { c.removeEventListener('statechange', up); rise(); } });
 }
 export function setMusic() { fade(tuneLevel(), 0.1); }
 // How much the match music presses: low while hiding, full in the hunt, nearly out for the kill.
 export function mood(v) { if (moodNow === v) return; moodNow = v; if (tune?.name === 'match') fade(tuneLevel(), v < 0.5 ? 0.3 : 1.5); }
-export function flare(at) { play('far1', { gain: 0.16, rate: 1.7, at, delay: 0.1, lowpass: 2600, wet: 0.5 }); }
-export function flareBurst(at) { play('far2', { gain: 0.3, rate: 1.25, at, delay: 0.12, lowpass: 3200, wet: 0.8 }); }
 export function click() { play('click', { gain: 0.3 }); }
 export function tick(last) { play('zoom', { gain: last ? 0.8 : 0.5, rate: last ? 0.7 : 0.9, wet: last ? 0.4 : 0 }); }
 

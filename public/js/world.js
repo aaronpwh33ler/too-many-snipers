@@ -14,7 +14,7 @@ import { CATALOG, buildProp, paintRocks, natureTexture } from './props-catalog.j
 import { BIOMES, makeLandform, sstep, clamp, lerp } from './terrain-gen.js';
 import { generateProps } from './mapgen.js';
 import { getTerrainTex, getTerrainRelief, terrainTexturesReady } from './terrain-textures.js';
-import { LOW, buildLights, buildSky, buildWater, batchProps, buildGrass, buildFerns, buildFarForest, groundMaterial, simplified, skyEnvironment, sunVector, trample } from './scenery.js';
+import { LOW, buildLights, buildSky, buildWater, batchProps, hideDrawn, buildGrass, buildFerns, buildFarForest, groundMaterial, simplified, skyEnvironment, sunVector, trample } from './scenery.js';
 import { windTime, viewZoom } from './prop-kit.js';
 import { buildAir } from './air.js';
 import { PARTS } from './body.js';
@@ -433,6 +433,25 @@ export function buildWorld(seed, mapId = 'canyon', level = null) {
     }
     return true;
   }
+  // Props standing between a camera and someone's body, or that the camera is inside.
+  function inTheWay(eye, feet) {
+    const found = new Set(), dx = feet.x - eye.x, dz = feet.z - eye.z, flat = Math.hypot(dx, dz) || 1, a = new THREE.Vector3(), b = new THREE.Vector3(), far = 1.6 / flat;
+    const near = blockers.filter((o) => !(Math.abs(o.top - feet.y) < 0.5 && eye.y > o.top + 0.2 && overlap(o, feet.x, feet.z, 0.3)) && (o.cx - eye.x) ** 2 + (o.cz - eye.z) ** 2 < (o.rad + flat + 2) ** 2);
+    for (const o of near) {
+      if (eye.y > o.y0 - 0.3 && eye.y < o.y1 + 0.3 && (o.obb || o.r) && overlap(o, eye.x, eye.z, 0.45)) { found.add(o); continue; }
+      const both = o.look.some((m) => m.material.side !== THREE.DoubleSide); // one-sided walls only stop a ray from the front
+      test: for (const side of [0, 0.55, -0.55, 1.1, -1.1]) for (const h of [0.15, 0.9, 1.5, 2]) {
+        // A full-width corridor from the lens to the body, not a cone: things beside the lens fill the picture.
+        a.set(eye.x - (dz / flat) * side * 0.5, eye.y, eye.z + (dx / flat) * side * 0.5); b.set(feet.x - (dz / flat) * side, feet.y + h, feet.z + (dx / flat) * side);
+        b.addScaledVector(_d.set(dx, 0, dz), -0.12 * Math.min(1, far)); // anything they are leaning on may stay
+        const len = a.distanceTo(b);
+        for (const [p, q] of both ? [[a, b], [b, a]] : [[a, b]]) { ray.set(_o.copy(p), _d.subVectors(q, p).normalize()); ray.far = len; if (o.look.some((m) => ray.intersectObject(m, false).length)) { found.add(o); break test; } }
+      }
+    }
+    return [...found];
+  }
+  const hide = (list) => { sun.shadow.needsUpdate = true; const undo = hideDrawn(list.flatMap((b) => b.look)); return () => { undo(); sun.shadow.needsUpdate = true; }; };
+
   // For sounds: what a bullet hit, what you are standing on, how far the water is.
   const typeOf = (mesh) => blockers.find((b) => b.meshes.includes(mesh))?.type || null;
   const standingOn = (p) => (p.y - getHeight(p.x, p.z) < 0.25 ? (land.paved(p.x / s, p.z / s) > 0.5 || land.road(p.x / s, p.z / s) > 0.7 ? 'stone' : null) : blockers.find((b) => b.top !== -Infinity && Math.abs(b.top - p.y) < 0.4 && overlap(b, p.x, p.z, 0.05))?.type || 'stone');
@@ -471,6 +490,29 @@ export function buildWorld(seed, mapId = 'canyon', level = null) {
     for (let i = 0; i < 20 && n < enough; i++) if (fairFrom(who, enemySide, i)) n++;
     return n;
   }
+
+  // How much of the far side opens up from here, in degrees. Each bearing is open if
+  // someone standing near, midway or far back along it would show. Peering out of a
+  // slit scores a few degrees however well the few spots opposite it can see in.
+  const STEP_DEG = 2.5, _far = new THREE.Vector3();
+  function* openJob(who, enemySide, enough = Infinity) {
+    const eye = eyeOf(who), near = Math.abs(eye.x) + map.hideMinX, zone = map.hideMaxX - map.hideMinX, k = STEP_DEG * Math.PI / 180;
+    const lo = Math.atan2(-map.hideDepth - eye.z, near), hi = Math.atan2(map.hideDepth - eye.z, near); let deg = 0;
+    // From the middle outwards, so an open spot is known to be open quickly.
+    const n = Math.max(1, Math.round((hi - lo) / k)), mid = n >> 1;
+    for (let j = 0; j < n && deg < enough; j++) {
+      const i = mid + (j % 2 ? -(j + 1 >> 1) : j >> 1), a = lo + (i + 0.5) * k;
+      for (const f of [0.12, 0.45, 0.85]) {
+        const dx = near + zone * f, z = eye.z + Math.tan(a) * dx, x = eye.x + enemySide * dx;
+        if (Math.abs(z) > map.hideDepth) continue;
+        const open = clearView(eye, _far.set(x, getHeight(x, z) + 1.6, z));
+        yield;
+        if (open) { deg += STEP_DEG; break; }
+      }
+    }
+    return deg;
+  }
+  const openAngle = (...a) => finish(openJob(...a));
 
   // Nearest place to `who` that passes `ok`. Falls back to standing up, then to
   // the lookouts, which a legal opponent is guaranteed to have in view.
@@ -615,7 +657,7 @@ export function buildWorld(seed, mapId = 'canyon', level = null) {
 
   return {
     group, getHeight, slopeAt, exposureCount, losClear, trace, randomPointOnSide, spawnPointOnSide, resolveCollisions, supportHeight,
-    mapId, typeOf, standingOn, riverDistance, fairPair, fairFrom, fairCount, nearestFair, fairPairJob, fairFromJob, exposureJob, clearView,
+    mapId, typeOf, standingOn, riverDistance, fairPair, fairFrom, fairCount, nearestFair, fairPairJob, fairFromJob, exposureJob, openJob, openAngle, clearView, inTheWay, hide,
     map, bio, props, blockers, samples, terrain, sun, update, reflect, stopReflecting, dispose, trample,
     environment: (renderer) => skyEnvironment(renderer, dome, bio),
     view, fog, sky: bio.sky.horizon,

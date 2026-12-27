@@ -29,7 +29,7 @@ export function showEnd({ won, me, foe, name, stats }) {
   $('endStats').innerHTML = rows.map(([label], i) => `<div style="--i:${i}"><dt>${label}</dt><dd></dd></div>`).join('');
   const cells = [...$('endStats').querySelectorAll('dd')], t0 = performance.now();
   const roll = () => {
-    let busy = false; cells.forEach((el, i) => { const k = calm ? 1 : Math.min(1, Math.max(0, (performance.now() - t0 - (won ? 3000 : 1700) - i * 160) / 800)); if (k < 1) busy = true; el.textContent = Math.round(rows[i][1] * (1 - (1 - k) ** 3)) + rows[i][2]; });
+    let busy = false; cells.forEach((el, i) => { const k = calm ? 1 : Math.min(1, Math.max(0, (performance.now() - t0 - (won ? 3360 : 1700) - i * 160) / 800)); if (k < 1) busy = true; el.textContent = Math.round(rows[i][1] * (1 - (1 - k) ** 3)) + rows[i][2]; });
     if (busy && !box.classList.contains('hidden')) requestAnimationFrame(roll);
   };
   box.className = 'overlay ' + (won ? 'win' : 'lose'); roll();
@@ -72,13 +72,13 @@ export class Hud {
   }
 
   // `pair`: once a friend is locked in, whether you two can see each other.
-  cover(show, n, min, stance, pair = null) {
+  cover(show, n, min, stance, pair = null, narrow = false) {
     this.set('cover', 'show', show); if (!show) return;
-    const [w, note, col] = pair === null ? coverRating(n, min)
+    const [w, note, col] = narrow && (pair ?? n >= min) ? ['View too narrow', 'You can only see a thin slice. Move somewhere more open.', '#ff7d69'] : pair === null ? coverRating(n, min)
       : pair ? ['Clear view', 'You can see each other. Lock in.', '#b3dc7d'] : ['No clear view', 'You can\'t see each other yet. Keep moving.', '#ff7d69'];
     this.set('coverBar', 'show', pair === null);
     this.set('coverWord', 'text', w); this.set('coverWord', 'color', col); this.set('coverNote', 'text', note); this.set('stance', 'text', stance);
-    this.set('coverMark', 'left', `${Math.min(100, n * 5)}%`);
+    this.set('coverMark', 'left', `${narrow ? 3 : Math.min(100, n * 5)}%`);
   }
 
   rifle(show, bolt) {

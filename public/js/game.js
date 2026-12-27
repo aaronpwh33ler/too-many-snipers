@@ -30,6 +30,9 @@ const MIN_FAIR = 3; // far-side lookouts that must have a clear, mutual view of 
 // A scope catches the light more the nearer it points to you: nothing past
 // ~13 degrees, a faint twinkle as it sweeps by, a hard steady star dead on.
 const GLINT_WIDE = 0.23, GLINT_TIGHT = 0.03;
+// Degrees of the far side a spot must look out on. Below this only a handful of places
+// could answer it, and whoever has to find them would be handed a losing round.
+const MIN_OPEN = 30;
 const REPLY_TIME = 20; // seconds the second player gets once the first has locked in
 
 const POSE_LIST = ['stand', 'crouch', 'prone'];
@@ -387,7 +390,7 @@ export class Game {
     this.me.locked = false;
     this.paired = false; // both spots are locked AND in view of each other
     this.pairOK = false;
-    this.fairEyes = new Array(20).fill(true);
+    this.fairEyes = new Array(20).fill(true); this.openDeg = MIN_OPEN;
     this.fairIdx = 0;
     this.me.eyeH = POSE_HEIGHTS[this.myPose].eye;
     this.boltTimer = 0;
@@ -432,9 +435,13 @@ export class Game {
   // Friend already locked in: the two of you must each see a whole head, arm or
   // leg of the other. Otherwise: somewhere a fair answer is sure to exist.
   legalSpot(spot) {
+    return this.seenSpot(spot) && this.openSpot(spot, -this.sideSign);
+  }
+  seenSpot(spot) {
     if (this.net && this.enemy.locked) return this.world.fairPair(spot, this.foeSpot);
     return this.world.fairCount(spot, -this.sideSign, MIN_FAIR) >= MIN_FAIR;
   }
+  openSpot(spot, far) { return this.world.openAngle(spot, far, MIN_OPEN) >= MIN_OPEN; }
 
   tryLock(forced) {
     if (this.me.locked) return;
@@ -444,11 +451,12 @@ export class Game {
     let moved = false;
     if (!this.legalSpot(this.mySpot)) {
       if (!forced) {
-        if (answering) this.banner('No clear view', 'You and your friend can\'t see each other from here. Keep moving.', 2.2, 'bad');
+        if (this.seenSpot(this.mySpot)) this.banner('View too narrow', 'You can only see a thin slice of the other side. Move somewhere more open.', 2.4, 'bad');
+        else if (answering) this.banner('No clear view', 'You and your friend can\'t see each other from here. Keep moving.', 2.2, 'bad');
         else this.banner('Too hidden', 'Show at least your whole head, an arm or a leg.', 2.2, 'bad');
         return;
       }
-      let spot = w.nearestFair(this.mySpot, this.sideSign, (c) => this.legalSpot(c));
+      let spot = w.nearestFair(this.mySpot, this.sideSign, (c) => this.legalSpot(c)) || (answering && w.nearestFair(this.mySpot, this.sideSign, (c) => this.seenSpot(c)));
       if (!spot && answering) {
         // Nothing answers their spot, so they give it up and answer ours.
         this.enemy.locked = false;
@@ -548,12 +556,13 @@ export class Game {
     const myEye = this.me.feet.clone(), botHead = POSE_HEIGHTS[this.bot.pose].head, t0 = performance.now();
     myEye.y += POSE_HEIGHTS[this.myPose].eye;
     const seesSpot = (p) => this.world.fairPair(this.mySpot, { pos: p, pose: this.bot.pose });
-    if (seesSpot(this.enemy.pos)) return;
+    const roomy = (p) => this.openSpot({ pos: p, pose: this.bot.pose }, this.sideSign);
+    if (seesSpot(this.enemy.pos) && roomy(this.enemy.pos)) return;
 
     let best = null, bestScore = Infinity, considered = 0;
     for (let i = 0; i < 800 && performance.now() - t0 < 1200; i++) {
       const p = this.world.randomPointOnSide(-this.sideSign);
-      if (!seesSpot(p)) continue;
+      if (!seesSpot(p) || !roomy(p)) continue;
       considered++;
       const dist = myEye.distanceTo(p);
       const exp = this.world.exposureCount(p, this.sideSign, botHead);
@@ -961,8 +970,9 @@ export class Game {
   }
   *coverJob() {
     const w = this.world, me = { pos: this.me.feet.clone(), pose: this.myPose };
-    if (this.net && this.enemy.locked) { this.pairOK = yield* w.fairPairJob(me, this.foeSpot); return; }
     const i = this.fairIdx = (this.fairIdx + 1) % 20;
+    if (i % 4 === 2) this.openDeg = yield* w.openJob(me, -this.sideSign, MIN_OPEN);
+    if (this.net && this.enemy.locked) { this.pairOK = yield* w.fairPairJob(me, this.foeSpot); return; }
     if (i % 4 === 0) this.playerExposure = yield* w.exposureJob(me.pos, -this.sideSign, POSE_HEIGHTS[me.pose].head);
     this.fairEyes[i] = yield* w.fairFromJob(me, -this.sideSign, i);
   }
@@ -1247,7 +1257,7 @@ export class Game {
     this.hud.phase({ hide: this.me.locked ? 'Waiting' : 'Hide', countdown: 'Get ready', snipe: 'Hunt' }[p] || 'Round over', this.phaseT, hiding ? 'hide' : p === 'snipe' ? (this.byMouse ? 'snipeMouse' : 'snipe') : '');
     const fair = this.fairEyes.reduce((n, v) => n + v, 0) >= MIN_FAIR;
     this.hud.cover(hiding, fair ? Math.max(this.playerExposure, 2) : Math.min(this.playerExposure, 1), 2, POSE_LABEL[this.myPose],
-      this.net && this.enemy.locked ? this.pairOK : null);
+      this.net && this.enemy.locked ? this.pairOK : null, this.openDeg < MIN_OPEN);
     this.hud.rifle(p === 'snipe', 1 - this.boltTimer / BOLT_TIME);
     const k = p + this.me.locked;
     touchState({ nextPose: this.nextPose, scoped: this.playerScoped, zoom: ZOOM_LABELS[this.zoomIdx], bolt: 1 - this.boltTimer / BOLT_TIME, breath: this.breath });

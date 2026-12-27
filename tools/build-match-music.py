@@ -1,7 +1,7 @@
-"""Match and victory music. usage: build-match-music.py <Insistent.ogg> <Victory1.mp3> <out dir>
+"""Match and victory music. usage: build-match-music.py <Insistent.ogg> <horde_war_drums.wav> <menuDrone.mp3> <out dir>
 
 "Insistent: background loop" by yd, CC0, https://opengameart.org/content/insistent-background-loop
-"Victory theme for RPG" by cynicmusic, CC0, https://opengameart.org/content/victory-theme-for-rpg
+"Horde War Drums loop" by William Hector, CC0, https://opengameart.org/content/horde-war-drums-loop
 Prints the loop length for TUNES in audio.js.
 """
 import subprocess, sys, numpy as np
@@ -18,5 +18,15 @@ a = a / np.abs(a).max()
 x = 0.8 * band(a, 45, 260) + 1.8 * band(a, 260, 5000) + 0.22 * band(np.tanh(4.5 * band(a, 80, 400)), 260, 1800)  # the last part is for phone speakers
 F, P = 6 * SR, SR // 2; L = len(x) - F; t = np.linspace(0, np.pi / 2, F)[:, None]
 loop = x[:L].copy(); loop[:F] = x[:F] * np.sin(t) + x[L:] * np.cos(t)
-y = np.concatenate([loop[-P:], loop, loop[:P]]); save(y * 0.7 / np.abs(y).max(), sys.argv[3] + '/matchTension.mp3', '80k'); print('loop end', round(0.5 + L / SR, 3))
-v = load(sys.argv[2]); v = v * 0.8 / np.abs(v).max(); n = 3 * SR; v[-n:] *= np.linspace(1, 0, n)[:, None] ** 1.5; save(v, sys.argv[3] + '/victory.mp3', '112k')
+y = np.concatenate([loop[-P:], loop, loop[:P]]); save(y * 0.7 / np.abs(y).max(), sys.argv[4] + '/matchTension.mp3', '80k'); print('loop end', round(0.5 + L / SR, 3))
+
+# Victory: the drums over the menu's drone. Five beats lead in under the camera cuts
+# (CUTS and HERO in endscene.js), then two rounds of the loop.
+beat = 60 / 130 * SR; at = lambda b: int(round(b * beat)); d = load(sys.argv[2]); d = d[:at(32)] / np.abs(d).max()
+d = np.vstack([d, np.zeros((at(32) - len(d), 2))]); d = d + 0.5 * band(np.tanh(5 * band(d, 60, 500)), 220, 3200)  # so a phone speaker has something to play
+two = np.vstack([d, d])[:at(64)]; two = np.vstack([two, np.zeros((at(64) - len(two), 2))])
+g = load(sys.argv[3])[2 * SR:]; g /= np.abs(g).max(); f = 3 * SR; n = at(64); pad = g[:n].copy(); t = np.linspace(0, np.pi / 2, f)[:, None]; pad[:f] = g[:f] * np.sin(t) + g[n:n + f] * np.cos(t)
+full = two + 0.3 * pad; lead = full[-at(5):] * np.linspace(0.45, 1, at(5))[:, None]; hit = d[:at(0.45)] * np.linspace(1, 0, at(0.45))[:, None]
+for b in (0, 1.5, 3): k = at(b); lead[k:k + len(hit)] += hit[:len(lead) - k] * 0.75
+P = SR // 2; y = np.vstack([lead, full, full[:P]]); y = np.tanh(y * 1.3 / np.abs(y).max()); save(y * 0.8 / np.abs(y).max(), sys.argv[4] + '/victory.mp3', '112k')
+print('victory loop', round(at(5) / SR + 0.25, 4), round(at(5) / SR + 0.25 + n / SR, 4))
