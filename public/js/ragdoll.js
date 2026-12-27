@@ -13,8 +13,8 @@ const POINTS = {
 // Rigid lengths, then pairs that may close up only so far (a share of full stretch), so nothing folds through itself.
 const STICKS = [['hips', 'lHip'], ['hips', 'rHip'], ['lHip', 'rHip'], ['waist', 'hips'], ['waist', 'lHip'], ['waist', 'rHip'], ['waist', 'neck'], ['waist', 'lArm'], ['waist', 'rArm'], ['neck', 'lArm'], ['neck', 'rArm'], ['lArm', 'rArm'], ['neck', 'head'],
   ['lArm', 'lElbow'], ['lElbow', 'lHand'], ['rArm', 'rElbow'], ['rElbow', 'rHand'], ['lHip', 'lKnee'], ['lKnee', 'lFoot'], ['lFoot', 'lToe'], ['rHip', 'rKnee'], ['rKnee', 'rFoot'], ['rFoot', 'rToe']];
-const APART = [['lHip', 'lKnee', 'lFoot', 0.5], ['rHip', 'rKnee', 'rFoot', 0.5], ['lArm', 'lElbow', 'lHand', 0.42], ['rArm', 'rElbow', 'rHand', 0.42], ['hips', 'waist', 'neck', 0.86], ['waist', 'neck', 'head', 0.8], ['lHip', 'waist', 'lArm', 0.8], ['rHip', 'waist', 'rArm', 0.8], ['lKnee', 'lFoot', 'lToe', 0.9], ['rKnee', 'rFoot', 'rToe', 0.9]];
-const GAPS = [['lKnee', 'rKnee', 0.19], ['lFoot', 'rFoot', 0.17], ['lKnee', 'rFoot', 0.15], ['rKnee', 'lFoot', 0.15], ['lHand', 'waist', 0.2], ['rHand', 'waist', 0.2], ['lElbow', 'waist', 0.2], ['rElbow', 'waist', 0.2], ['lHand', 'rHand', 0.1], ['head', 'lArm', 0.2], ['head', 'rArm', 0.2], ['lHand', 'head', 0.16], ['rHand', 'head', 0.16]];
+const APART = [['lHip', 'lKnee', 'lFoot', 0.5], ['rHip', 'rKnee', 'rFoot', 0.5], ['lArm', 'lElbow', 'lHand', 0.42], ['rArm', 'rElbow', 'rHand', 0.42], ['hips', 'waist', 'neck', 0.95], ['waist', 'neck', 'head', 0.86], ['lHip', 'waist', 'lArm', 0.9], ['rHip', 'waist', 'rArm', 0.9], ['lKnee', 'lFoot', 'lToe', 0.9], ['rKnee', 'rFoot', 'rToe', 0.9]];
+const GAPS = [['lKnee', 'rKnee', 0.19], ['lFoot', 'rFoot', 0.17], ['lKnee', 'rFoot', 0.15], ['rKnee', 'lFoot', 0.15], ['lHand', 'waist', 0.27], ['rHand', 'waist', 0.27], ['lElbow', 'waist', 0.27], ['rElbow', 'waist', 0.27], ['lHand', 'neck', 0.26], ['rHand', 'neck', 0.26], ['lElbow', 'neck', 0.25], ['rElbow', 'neck', 0.25], ['lHand', 'rArm', 0.22], ['rHand', 'lArm', 0.22], ['lHand', 'hips', 0.22], ['rHand', 'hips', 0.22], ['lHand', 'rHand', 0.1], ['head', 'lArm', 0.2], ['head', 'rArm', 0.2], ['lHand', 'head', 0.16], ['rHand', 'head', 0.16]];
 // Bones that simply point from one joint at the next, parents first.
 const LIMBS = [['Neck', 'neck', 'head', 'chest'], ['LeftArm', 'lArm', 'lElbow', 'chest'], ['LeftForeArm', 'lElbow', 'lHand', 'LeftArm'], ['RightArm', 'rArm', 'rElbow', 'chest'], ['RightForeArm', 'rElbow', 'rHand', 'RightArm'],
   ['LeftUpLeg', 'lHip', 'lKnee', 'pelvis'], ['LeftLeg', 'lKnee', 'lFoot', 'LeftUpLeg'], ['LeftFoot', 'lFoot', 'lToe', 'LeftLeg'], ['RightUpLeg', 'rHip', 'rKnee', 'pelvis'], ['RightLeg', 'rKnee', 'rFoot', 'RightUpLeg'], ['RightFoot', 'rFoot', 'rToe', 'RightLeg']];
@@ -95,8 +95,8 @@ export class Ragdoll {
       for (const p of all) this.ground(p);
     }
     for (const k of ['hips', 'neck']) { const p = this.p[k], x = p.x.x, z = p.x.z; this.world.resolveCollisions(p.x, 0.16, Math.max(p.x.y - 0.3, this.floorY)); if (x !== p.x.x || z !== p.x.z) { p.v.x *= 0.5; p.v.z *= 0.5; } }
-    const still = this.t > 1.1 ? 5 : 0; // come to rest rather than twitch
-    for (const p of all) { p.v.subVectors(p.x, p.was).divideScalar(STEP); if (p.down) p.v.multiplyScalar(1 - (2 + still) * STEP); p.v.clampLength(0, 14); }
+    const still = this.t > 1 ? Math.min(40, (this.t - 1) * 30) : 0; // come to rest rather than twitch
+    for (const p of all) { p.v.subVectors(p.x, p.was).divideScalar(STEP); p.v.multiplyScalar(1 - ((p.down ? 2 : 0) + (this.landed ? still : 0)) * STEP); p.v.clampLength(0, 14); }
     if (!this.landed && (this.p.hips.down || this.p.neck.down || this.p.waist.down)) { this.landed = true; this.onLand?.(); }
     const g = this.g; if (!g) return;
     for (const e of [g.tip, g.butt]) { e.down = false; this.fall(e, 0.2); }
