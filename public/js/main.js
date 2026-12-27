@@ -48,7 +48,7 @@ gfxNote(); $('segGfx').addEventListener('click', gfxNote);
 const sliders = document.querySelectorAll('[data-set]');
 for (const el of sliders) {
   const k = el.dataset.set; el.value = settings[k];
-  el.oninput = () => { saveSetting(k, +el.value); if (k === 'volume') sfx.setVolume(+el.value); for (const o of sliders) if (o !== el && o.dataset.set === k) o.value = el.value; };
+  el.oninput = () => { saveSetting(k, +el.value); if (k === 'volume') sfx.setVolume(+el.value); if (k === 'music') sfx.setMusic(); for (const o of sliders) if (o !== el && o.dataset.set === k) o.value = el.value; };
   if (k === 'volume') el.onchange = () => sfx.lockIn(); // hear the new level
 }
 $('btnSettings').onclick = () => $('settings').classList.remove('hidden');
@@ -78,7 +78,10 @@ function drawMaps() {
     return b;
   }));
   $('mapName').textContent = STOCK[curMap]; $('mapDesc').textContent = MAP_NOTES[curMap];
-  $('backdrop').style.backgroundImage = art(curMap);
+  // Cross-fade to the new valley.
+  const [a, b] = document.querySelectorAll('.shot'), next = a.classList.contains('on') ? b : a, now = next === a ? b : a;
+  if (now.dataset.map === curMap) return;
+  next.dataset.map = curMap; next.style.backgroundImage = art(curMap); next.classList.add('on'); now.classList.remove('on');
 }
 drawMaps();
 
@@ -91,31 +94,23 @@ const pvRenderer = new THREE.WebGLRenderer({ canvas: previewCanvas, antialias: t
 pvRenderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
 const pvScene = new THREE.Scene();
 const pvCamera = new THREE.PerspectiveCamera(32, 1, 0.1, 20);
-pvCamera.position.set(0, 1.55, 4.3);
-pvCamera.lookAt(0, 1.05, 0);
-pvScene.add(new THREE.HemisphereLight(0xd8e8ff, 0x44502f, 1.2));
-const pvSun = new THREE.DirectionalLight(0xfff0d0, 2.6);
-pvSun.position.set(-3, 4, 4);
-const pvRim = new THREE.DirectionalLight(0xffb35c, 2.4);
+pvScene.add(new THREE.HemisphereLight(0xc4d4ec, 0x3c3a28, 1));
+const pvSun = new THREE.DirectionalLight(0xffe2b8, 2.7);
+pvSun.position.set(-3, 3.4, 4);
+const pvRim = new THREE.DirectionalLight(0xffa64d, 3.4);
 pvRim.position.set(4, 3, -4);
 pvScene.add(pvRim);
 pvScene.add(pvSun);
 const pvHolder = new THREE.Group();
 pvHolder.rotation.y = Math.PI; // start facing the camera
 pvScene.add(pvHolder);
-const pvShadow = new THREE.Mesh(new THREE.CircleGeometry(0.9, 40).rotateX(-Math.PI / 2), new THREE.ShaderMaterial({
-  transparent: true, depthWrite: false, vertexShader: 'varying vec2 v; void main(){ v = uv - .5; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }',
-  fragmentShader: 'varying vec2 v; void main(){ gl_FragColor = vec4(0., 0., 0., .62 * smoothstep(.5, .08, length(v))); }',
-}));
-pvScene.add(pvShadow);
-
+const ticks = (id, n, k) => { $(id).innerHTML = Array.from({ length: n }, (_, i) => `<i class="${i === k ? 'on' : ''}"></i>`).join(''); };
 let pvRig = null, pvTicket = 0;
 async function refreshPreview() {
   const ticket = ++pvTicket;
   $('gunName').textContent = GUNS[gunIdx].name.toLowerCase();
-  $('gunDesc').textContent = GUNS[gunIdx].desc;
   $('charName').textContent = CHAR_COLORS[charIdx].name.toLowerCase();
-  $('charDesc').textContent = CHAR_COLORS[charIdx].desc;
+  ticks('charTicks', CHAR_COLORS.length, charIdx); ticks('gunTicks', GUNS.length, gunIdx);
   store.set('tms_gun', gunIdx);
   store.set('tms_char', charIdx);
   await Promise.all([loadCharacter(CHAR_COLORS[charIdx].id), loadGun(GUNS[gunIdx].id)]);
@@ -135,6 +130,23 @@ async function refreshPreview() {
   }
 }
 
+const pvBase = new THREE.Vector3(), pvLook = new THREE.Vector3(), pvTurn = { x: 0, y: 0, tx: 0, ty: 0 };
+const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+if (!still) window.addEventListener('pointermove', (e) => { if (e.pointerType === 'mouse') { pvTurn.tx = e.clientX / innerWidth * 2 - 1; pvTurn.ty = e.clientY / innerHeight * 2 - 1; } });
+
+// Dust hanging in low sun.
+const motes = $('motes'), mx = motes.getContext('2d'), dust = Array.from({ length: 46 }, () => ({ x: Math.random(), y: Math.random(), z: 0.3 + Math.random() * 0.7, p: Math.random() * 6.3 }));
+let moteT = 0;
+function drawMotes(dt) {
+  if (still) return;
+  const w = motes.clientWidth, h = motes.clientHeight; if (motes.width !== w || motes.height !== h) { motes.width = w; motes.height = h; }
+  moteT += dt; mx.clearRect(0, 0, w, h);
+  for (const d of dust) {
+    d.x += dt * 0.012 * d.z; d.y -= dt * 0.006 * d.z * (1 + Math.sin(moteT * 0.5 + d.p)); if (d.x > 1.02) d.x = -0.02; if (d.y < -0.02) d.y = 1.02;
+    mx.globalAlpha = 0.34 * d.z * (0.55 + 0.45 * Math.sin(moteT * 0.9 + d.p * 3)); mx.fillStyle = '#ffdca6'; mx.beginPath(); mx.arc(d.x * w, d.y * h, 0.7 + d.z * d.z * 1.9, 0, 6.3); mx.fill();
+  }
+}
+
 const pvClock = new THREE.Clock();
 let pvW = 0, pvH = 0;
 function previewLoop() {
@@ -146,10 +158,15 @@ function previewLoop() {
     pvW = w; pvH = h;
     pvRenderer.setSize(w, h, false);
     pvCamera.aspect = w / h;
-    pvCamera.fov = w / h < 0.72 ? 32 * 0.72 / (w / h) : 32;
+    // Close and from a little below, like a poster; upright phones step back.
+    const tall = w / h < 0.95; pvCamera.fov = 26;
+    pvBase.set(0, tall ? 1.18 : 1.12, tall ? 5.1 : 4.05); pvLook.set(0, tall ? 0.92 : 1.13, 0);
     pvCamera.updateProjectionMatrix();
   }
-  pvHolder.rotation.y = Math.PI; // face the camera, no spin
+  pvTurn.x += (pvTurn.tx - pvTurn.x) * Math.min(1, dt * 3); pvTurn.y += (pvTurn.ty - pvTurn.y) * Math.min(1, dt * 3);
+  pvHolder.rotation.y = Math.PI + 0.16 + pvTurn.x * 0.16;
+  pvCamera.position.set(pvBase.x + pvTurn.x * 0.12, pvBase.y - pvTurn.y * 0.06, pvBase.z); pvCamera.lookAt(pvLook);
+  drawMotes(dt);
   if (pvRig) pvRig.update(dt);
   pvRenderer.render(pvScene, pvCamera);
 }
@@ -166,6 +183,7 @@ window.addEventListener('keydown', (e) => {
   else if (e.key === 'ArrowRight') stepChar(1);
 });
 previewLoop();
+sfx.music(true);
 refreshPreview().then(() => { sfx.preload(); preloadPropModels(); preloadTerrainTextures(); }); // warm the match assets behind the menu
 
 const TIPS = [
@@ -173,7 +191,9 @@ const TIPS = [
   'Bullets go straight through trees and bushes. Rock and steel stop them.',
   'A steady breath lasts under two seconds. Line up first, then hold it.',
   'Missing gives you away. The muzzle flash is visible across the valley.',
-  'See a scope glint? They are looking right at you. Move your aim fast.',
+  'A faint wink means their scope is sweeping past. A steady star means it is on you.',
+  'Your scope glints too, brighter the closer you aim to them. Lower it to go dark.',
+  'No mouse? Hold Shift to scope, press Space to fire, W and S to zoom.',
 ];
 async function startGame(opts) {
   const id = STOCK[opts.map] ? opts.map : 'canyon', foe = opts.enemyLoadout ||= {
@@ -182,7 +202,7 @@ async function startGame(opts) {
   // Hold the other player's messages until the match exists to receive them.
   const early = [];
   if (opts.net) opts.net.onMessage = (d) => early.push(d);
-  $('menu').classList.add('hidden');
+  $('menu').classList.add('hidden'); sfx.music(false);
   $('loadArt').style.backgroundImage = art(id);
   $('loadName').textContent = opts.level?.name || STOCK[id];
   $('loadTip').textContent = TIPS[(Math.random() * TIPS.length) | 0];

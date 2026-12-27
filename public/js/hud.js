@@ -6,7 +6,8 @@ if (isTouch) document.body.classList.add('touch');
 const key = (k, label) => `<span><kbd>${k}</kbd>${label}</span>`;
 const HINTS = {
   hide: key('WASD', 'Move') + key('Shift', 'Run') + key('Space', 'Jump') + key('Q', 'Stance') + key('E', 'Lock in'),
-  snipe: key('Right mouse', 'Scope') + key('Wheel', 'Zoom') + key('Shift', 'Hold breath') + key('Left mouse', 'Fire'),
+  snipe: key('Shift', 'Scope') + key('Space', 'Fire') + key('F', 'Hold breath') + key('W', 'Zoom in') + key('S', 'Zoom out'),
+  snipeMouse: key('Right mouse', 'Scope') + key('Wheel', 'Zoom') + key('Shift', 'Hold breath') + key('Left mouse', 'Fire'),
 };
 
 // Fewer eyes on you is better, but at least two must be able to find you.

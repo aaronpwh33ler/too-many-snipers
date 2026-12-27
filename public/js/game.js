@@ -26,8 +26,9 @@ const ZOOM_LABELS = ['5×', '9×', '18×'];
 const BREATH_HOLD = 1.7;                 // seconds of steady aim before the jerk
 const BREATH_RECOVER = 5;                // seconds to refill
 const MIN_FAIR = 3; // far-side lookouts that must have a clear, mutual view of a spot before it is legal
-const GLINT_CONE = 0.07; // rad: a scope only glints at someone it is pointed within ~4 degrees of
-const GLINT_EVERY = 2.4; // seconds between flashes while it stays on them
+// A scope catches the light more the nearer it points to you: nothing past
+// ~13 degrees, a faint twinkle as it sweeps by, a hard steady star dead on.
+const GLINT_WIDE = 0.23, GLINT_TIGHT = 0.03;
 const REPLY_TIME = 20; // seconds the second player gets once the first has locked in
 
 const POSE_LIST = ['stand', 'crouch', 'prone'];
@@ -39,6 +40,21 @@ const toward = (rate, dt) => 1 - Math.exp(-rate * dt); // same glide at any fram
 let tuned = null; // what this machine settled on last match
 
 const $ = (id) => document.getElementById(id);
+
+const LENS = new THREE.Vector3(0, 0.09, 0.62), _toEye = new THREE.Vector3(); // the front lens, seen from the muzzle
+// A hard white point, a thin cross and a faint sideways streak.
+let starTex = null;
+function glintStar() {
+  if (starTex) return starTex;
+  const n = 128, c = document.createElement('canvas'); c.width = c.height = n; const g = c.getContext('2d'), im = g.createImageData(n, n);
+  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+    const u = (x + 0.5) / n * 2 - 1, v = (y + 0.5) / n * 2 - 1, r = Math.hypot(u, v), edge = Math.max(0, 1 - r) ** 1.5;
+    const ray = (a, b, w) => Math.exp(-Math.abs(b) * w) * Math.exp(-Math.abs(a) * 3);
+    const core = Math.exp(-r * r * 160) * 1.5, halo = Math.exp(-r * 8) * 0.22, i = core + (halo + ray(u, v, 40) + ray(v, u, 46) * 0.7) * edge, o = (y * n + x) * 4;
+    im.data[o] = Math.min(255, i * 255); im.data[o + 1] = Math.min(255, i * 247); im.data[o + 2] = Math.min(255, i * 226); im.data[o + 3] = 255;
+  }
+  g.putImageData(im, 0, 0); starTex = new THREE.CanvasTexture(c); starTex.colorSpace = THREE.SRGBColorSpace; return starTex;
+}
 
 export class Game {
   // opts: { mode: 'bot'|'net', role: 'A'|'B', seed, scoreToWin, difficulty, net }
@@ -129,7 +145,7 @@ export class Game {
     this.vy = 0;
     this.airborne = false;
     this.playerExposure = 0;
-    this.playerGlinting = false;
+    this.playerGlint = 0;       // 0..1: how much your scope flashes at them
     this.playerScoped = false;
 
     this.score = { me: 0, foe: 0 };
@@ -139,7 +155,7 @@ export class Game {
     this.destroyed = false;
 
     this.keys = {};
-    this.scopeHeld = false;
+    this.lowerScope();
     this.boltTimer = 0;
     this.fovCurrent = BASE_FOV;
     this.zoomIdx = 1;
@@ -147,7 +163,6 @@ export class Game {
     this.steadying = false;
     this.breathLatched = false; // spent — must release Shift before steadying again
     this.postJerkT = 0;         // panic-breathing window after a jerk
-    this.glintTimer = 0;
     this.aimSendTimer = 0;
     this.rematchMe = false;
     this.rematchFoe = false;
@@ -258,26 +273,32 @@ export class Game {
     this.onKeyDown = (e) => {
       this.keys[e.code] = true;
       if (e.code === 'Space') e.preventDefault();
+      if (!e.repeat && document.pointerLockElement === this.renderer.domElement) this.rifleKey(e.code);
       if (e.code === 'KeyE' && this.phase === 'hide' && !this.me.locked) this.tryLock(false);
       if (e.code === 'KeyQ' && !e.repeat && this.phase === 'hide' && !this.me.locked) this.myPose = this.nextPose;
       if (e.code === 'KeyV' && this.phase === 'hide') this.thirdPerson = !this.thirdPerson; // no peeking around cover mid-hunt
     };
-    this.onKeyUp = (e) => { this.keys[e.code] = false; };
+    this.onKeyUp = (e) => { this.keys[e.code] = false; if (/^Shift/.test(e.code)) this.shiftFor = null; };
     this.onMouseMove = (e) => {
       if (document.pointerLockElement !== this.renderer.domElement) return;
       this.look(e.movementX, e.movementY);
     };
     this.onMouseDown = (e) => {
       if (document.pointerLockElement !== this.renderer.domElement) return;
-      if (e.button === 2) this.scopeHeld = true;
+      if (e.button === 2) { this.scopeMouse = this.byMouse = true; if (this.shiftFor === 'scope') this.shiftFor = 'breath'; }
       if (e.button === 0 && this.phase === 'snipe') this.fire(); else if (e.button === 0) this.skipCine();
     };
-    this.onMouseUp = (e) => { if (e.button === 2) this.scopeHeld = false; };
+    this.onMouseUp = (e) => { if (e.button === 2) this.scopeMouse = false; };
     this.onContext = (e) => e.preventDefault();
     this.onWheel = (e) => {
       if (!this.playerScoped || (this.phase !== 'snipe' && this.phase !== 'roundEnd')) return;
       e.preventDefault();
-      this.zoomIdx = THREE.MathUtils.clamp(this.zoomIdx + (e.deltaY < 0 ? 1 : -1), 0, ZOOM_FOVS.length - 1);
+      // A mouse sends one big step a notch; a trackpad sends a stream of tiny ones.
+      const big = Math.abs(e.deltaY) >= 50 || e.deltaMode !== 0, now = performance.now(), w = this.scroll ||= { sum: 0, last: 0, step: 0 };
+      if (now - w.last > 200) w.sum = 0;
+      w.last = now; w.sum += e.deltaY;
+      if (big ? now - w.step < 60 : Math.abs(w.sum) < 40 || now - w.step < 350) return;
+      this.zoomBy(w.sum < 0 ? 1 : -1); w.sum = 0; w.step = now;
     };
     this.onResize = () => {
       this.camera.aspect = window.innerWidth / window.innerHeight;
@@ -288,7 +309,7 @@ export class Game {
     this.onLockChange = () => {
       if (isTouch || this.destroyed) return;
       const locked = document.pointerLockElement === this.renderer.domElement;
-      if (!locked) { this.keys = {}; this.scopeHeld = false; } // key-ups are lost while unfocused
+      if (!locked) { this.keys = {}; this.lowerScope(); } // key-ups are lost while unfocused
       this.setPaused(!locked && this.phase !== 'matchEnd');
     };
     document.addEventListener('keydown', this.onKeyDown);
@@ -327,23 +348,40 @@ export class Game {
     this.turnLag.x = THREE.MathUtils.clamp(this.turnLag.x + dx * sens * 0.22, -0.07, 0.07); this.turnLag.y = THREE.MathUtils.clamp(this.turnLag.y + dy * sens * 0.22, -0.05, 0.05);
   }
 
+  // ---- The rifle. Everything works without a mouse: Shift or C to scope,
+  // Space to fire, F to steady, W/S to zoom. If the scope is already up,
+  // Shift holds your breath instead, as mouse players expect.
+  get scopeHeld() { return !!(this.scopeMouse || this.scopeOn || this.shiftFor === 'scope'); }
+  get steadyHeld() { return !!(this.keys.KeyF || this.shiftFor === 'breath'); }
+  lowerScope() { this.scopeMouse = this.scopeOn = false; this.shiftFor = null; }
+  zoomBy(n) { this.zoomIdx = THREE.MathUtils.clamp(this.zoomIdx + n, 0, ZOOM_FOVS.length - 1); }
+  rifleKey(code) {
+    if (this.phase === 'hide') return; // Shift runs and Space jumps while hiding
+    if (code === 'ShiftLeft' || code === 'ShiftRight') { this.shiftFor = this.scopeHeld ? 'breath' : 'scope'; if (this.shiftFor === 'scope') this.byMouse = false; }
+    else if (code === 'KeyC') { if (this.scopeOn) this.lowerScope(); else this.scopeOn = true; }
+    else if (code === 'Space') { if (this.phase === 'snipe') { this.byMouse = false; this.fire(); } else this.skipCine(); }
+    else if (this.playerScoped && (code === 'KeyW' || code === 'ArrowUp')) this.zoomBy(1);
+    else if (this.playerScoped && (code === 'KeyS' || code === 'ArrowDown')) this.zoomBy(-1);
+  }
+
   get nextPose() { return POSE_LIST[(POSE_LIST.indexOf(this.myPose) + 1) % 3]; }
 
   touchAct(act, down) {
     if (act === 'jump') this.keys.Space = down;
-    else if (act === 'breath') this.keys.ShiftLeft = down;
+    else if (act === 'breath') this.keys.KeyF = down;
     else if (!down) return;
     else if (act === 'lock') this.tryLock(false);
     else if (act === 'pose' && !this.me.locked) this.myPose = this.nextPose;
     else if (act === 'fire' && this.phase === 'snipe') this.fire();
     else if (act === 'zoom') this.zoomIdx = (this.zoomIdx + 1) % ZOOM_FOVS.length;
-    else if (act === 'scope') this.scopeHeld = !this.scopeHeld;
+    else if (act === 'scope') this.scopeOn = !this.scopeOn;
   }
 
   // ---------------- Round flow ----------------
   startRound() {
     this.round++;
     this.phase = 'hide';
+    this.lowerScope();
     this.phaseT = HIDE_TIME;
     this.me.locked = false;
     this.paired = false; // both spots are locked AND in view of each other
@@ -540,12 +578,11 @@ export class Game {
     this.phaseT = SNIPE_TIME;
     this.teamGroup.visible = false; // the storm drops — the game begins
     this.world.sun.shadow.needsUpdate = true;
-    this.scopeHeld = false;
     if (this.bot) this.setEnemyPose(this.bot.pose);
     this.enemy.group.visible = true;
     this.enemy.group.position.copy(this.enemy.pos);
     this.enemy.group.updateMatrixWorld(true);
-    this.glintTimer = 0.4;
+    this.foeGlint = 0;
     sfx.tick(true);
     this.banner('Hunt', 'Find them before they find you', 2.2);
   }
@@ -553,6 +590,7 @@ export class Game {
   endRound(iWon, hitPoint = null) {
     if (this.phase === 'roundEnd' || this.phase === 'matchEnd') return;
     this.phase = 'roundEnd';
+    if (this.glint) this.glint.visible = false;
     this.phaseT = ROUND_END_TIME;
     this.roundResult = iWon;
     if (iWon === 'draw' && this.net && this.opts.role === 'A') this.net.send({ t: 'draw', round: this.round });
@@ -588,7 +626,7 @@ export class Game {
     const chest = this.me.feet.clone(); chest.y += POSE_HEIGHTS[this.myPose].head * 0.8;
     const title = last ? (iWon ? 'Match won' : 'Match lost') : iWon ? 'Target down' : 'You got sniped';
     this.cine = new KillCam(this, {
-      from: iWon ? mine : foe.muzzle.getWorldPosition(new THREE.Vector3()), to: iWon ? hitPoint || foe.pos.clone().add(new THREE.Vector3(0, POSE_HEIGHTS[foe.pose].head * 0.8, 0)) : chest,
+      from: iWon ? mine : foe.muzzle.getWorldPosition(new THREE.Vector3()), to: iWon ? hitPoint || foe.pos.clone().add(new THREE.Vector3(0, POSE_HEIGHTS[foe.pose].head * 0.8, 0)) : hitPoint || chest,
       shooter: iWon ? me : them, victim: iWon ? them : me,
       onImpact: () => {
         sfx.finalHit(); if (iWon) sfx.roundWon(); else sfx.roundLost();
@@ -676,7 +714,9 @@ export class Game {
     this.spawnSprite(this.glintTexture, muzzlePos, 0.8, 0.07);
 
     if (this.net) {
-      this.net.send({ t: 'fire', round: this.round, hit: hitEnemy, dx: dir.x, dy: dir.y, dz: dir.z });
+      // Where it struck, measured from their feet, so both screens show the same hit.
+      const at = hitEnemy ? first.point.clone().sub(this.enemy.pos).toArray().map((v) => +v.toFixed(3)) : undefined;
+      this.net.send({ t: 'fire', round: this.round, hit: hitEnemy, dx: dir.x, dy: dir.y, dz: dir.z, at });
     }
     if (this.bot) this.bot.onPlayerShot(!hitEnemy);
     this.stats.shots++;
@@ -692,7 +732,7 @@ export class Game {
   }
 
   // The enemy (bot or friend) fired. Render their tracer/flash; die if it hit.
-  enemyFired(hit, netDir = null) {
+  enemyFired(hit, netDir = null, at = null) {
     if (this.enemy.rig) this.enemy.rig.fire();
     const muzzlePos = new THREE.Vector3();
     this.enemy.muzzle.getWorldPosition(muzzlePos);
@@ -715,7 +755,7 @@ export class Game {
     if (hit && this.score.foe + 1 >= this.scoreToWin) sfx.shot(); // the camera is about to be right beside it
     else sfx.enemyShot(muzzlePos, muzzlePos.distanceTo(this.camera.position), hit);
     if (hit && isTouch) navigator.vibrate?.([80, 40, 120]);
-    if (hit) this.endRound(false);
+    if (hit) this.endRound(false, at);
   }
 
   // ---------------- Sounds that follow what your body is doing ----------------
@@ -743,29 +783,39 @@ export class Game {
   }
 
   // ---------------- Glints ----------------
-  // Your scope flashes at the enemy only while you look down it close to them.
-  updateMyGlint(dt) {
-    const onThem = this.playerScoped && this.aimedNear(this.camera.position, this.me.yaw, this.me.pitch, this.enemy.pos, this.enemy.pose);
-    this.glintTimer = onThem ? this.glintTimer - dt : Math.max(this.glintTimer - dt, 0.3); // a fast sweep past shows nothing
-    this.playerGlinting = onThem;
-    if (!onThem || this.glintTimer > 0) return;
-    this.glintTimer = GLINT_EVERY;
-    if (this.net) this.net.send({ t: 'glint' });
+  // Both sides work this out for themselves from where the other is aiming.
+  updateGlints(dt) {
+    this.playerGlint = this.playerScoped ? this.glintToward(this.camera.position, this.me.yaw, this.me.pitch, this.enemy.pos, this.enemy.pose) : 0;
+    const e = this.enemy, up = this.bot ? this.bot.scoped : e.netScoped;
+    const eye = this.tmpEye ||= new THREE.Vector3(); eye.copy(e.pos); eye.y += POSE_HEIGHTS[e.pose].eye;
+    const to = up ? this.glintToward(eye, e.yaw, e.pitch, this.me.feet, this.myPose) : 0;
+    this.foeGlint += (to - this.foeGlint) * toward(to > this.foeGlint ? 7 : 12, dt);
+    this.drawGlint();
   }
 
-  aimedNear(eye, yaw, pitch, feet, pose) {
+  glintToward(eye, yaw, pitch, feet, pose) {
     const dx = feet.x - eye.x, dy = feet.y + POSE_HEIGHTS[pose].head - eye.y, dz = feet.z - eye.z, c = Math.cos(pitch);
-    const dot = (-Math.sin(yaw) * c * dx + Math.sin(pitch) * dy - Math.cos(yaw) * c * dz) / Math.hypot(dx, dy, dz);
-    return dot > Math.cos(GLINT_CONE);
+    const off = Math.acos(THREE.MathUtils.clamp((-Math.sin(yaw) * c * dx + Math.sin(pitch) * dy - Math.cos(yaw) * c * dz) / Math.hypot(dx, dy, dz), -1, 1));
+    const k = THREE.MathUtils.clamp((GLINT_WIDE - off) / (GLINT_WIDE - GLINT_TIGHT), 0, 1); return k * k * (0.35 + 0.65 * k);
   }
 
-  showEnemyGlint() {
-    if (this.phase !== 'snipe') return;
-    const p = new THREE.Vector3();
-    this.enemy.muzzle.getWorldPosition(p);
-    if (!this.world.losClear(this.camera.position, p)) return; // blocked → no glint seen
-    const dist = this.camera.position.distanceTo(p);
-    this.spawnSprite(this.glintTexture, p, 1.2 + dist * 0.012, 0.9);
+  // A small star on the front lens, never bigger than their head. Real depth,
+  // so whatever hides the scope hides the glint.
+  drawGlint() {
+    if (!this.glint) {
+      this.glint = new THREE.Sprite(new THREE.SpriteMaterial({ map: glintStar(), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, fog: false }));
+      this.scene.add(this.glint);
+    }
+    const g = this.glint, k = this.foeGlint; g.visible = this.phase === 'snipe' && k > 0.015 && this.enemy.group.visible;
+    if (!g.visible) return;
+    // Hands are never quite still: far off it only winks, dead on it holds.
+    const t = this.world.time ?? performance.now() / 1000, wink = 0.5 + 0.5 * Math.sin(t * 5.3 + 2 * Math.sin(t * 1.7)), live = k * (wink ** (5 * (1 - k)) * (1 - 0.55 * k) + 0.55 * k);
+    const p = g.position.copy(LENS).applyMatrix4(this.enemy.muzzle.matrixWorld);
+    const d = this.camera.position.distanceTo(p); p.addScaledVector(_toEye.subVectors(this.camera.position, p).divideScalar(d), 0.12);
+    // At least a few pixels wide, or a distant scope would never show at all.
+    const pixel = 2 * d * Math.tan(this.camera.fov * Math.PI / 360) / this.renderer.domElement.clientHeight;
+    g.scale.setScalar(Math.max(0.34 + 0.62 * k, pixel * (8 + 14 * k))); g.material.rotation = 0.12 * Math.sin(t * 0.9);
+    g.material.color.setScalar((this.post ? 2 : 1.35) * (0.25 + 0.75 * live) * Math.min(1, k * 4)); g.material.opacity = 1;
   }
 
   // ---------------- Networking ----------------
@@ -782,28 +832,27 @@ export class Game {
       case 'yield': if (d.round === this.round) { this.enemy.locked = false; this.reopen('Your friend has no spot that can see you'); } break;
       case 'aim':
         this.enemy.netYaw = d.yaw;
-        this.enemy.netPitch = d.pitch;
+        this.enemy.netPitch = d.pitch; this.enemy.netScoped = !!d.up;
         break;
       case 'fire': {
         if (d.round !== undefined && d.round !== this.round) break;
+        const ok = d.hit && Array.isArray(d.at) && d.at.length === 3 && d.at.every((v) => Number.isFinite(v) && Math.abs(v) < 2.6);
+        const struck = ok ? new THREE.Vector3(...d.at).add(this.me.feet) : null;
         if (d.hit && this.phase === 'roundEnd') {
           // Both shots landed within the network delay. The host keeps the round.
           if (this.roundResult !== false && this.opts.role === 'B') {
             if (this.roundResult === true) this.score.me--;
-            this.score.foe++; this.roundResult = false; this.showKill(false);
+            this.score.foe++; this.roundResult = false; this.showKill(false, struck);
             this.banner('Traded shots', 'Theirs landed first', 3, 'bad');
-          } else if (this.roundResult === 'draw') { this.score.foe++; this.roundResult = false; this.showKill(false); }
+          } else if (this.roundResult === 'draw') { this.score.foe++; this.roundResult = false; this.showKill(false, struck); }
           break;
         }
         const dir = new THREE.Vector3(d.dx, d.dy, d.dz);
-        this.enemyFired(d.hit, d.hit ? null : dir);
+        this.enemyFired(d.hit, d.hit ? null : dir, struck);
         break;
       }
       case 'draw':
         if (d.round === this.round) this.endRound('draw');
-        break;
-      case 'glint':
-        this.showEnemyGlint();
         break;
       case 'loadout':
         this.enemy.gun = d.gun || this.enemy.gun;
@@ -1007,10 +1056,10 @@ export class Game {
 
     this.boltTimer = Math.max(0, this.boltTimer - dt);
 
-    // Breath hold: Shift while scoped freezes the sway, burning the blue bar.
+    // Breath hold: steadying while scoped freezes the sway, burning the blue bar.
     // Run it dry and your lungs give out — a wild jerk throws the reticle.
-    const shiftHeld = this.keys.ShiftLeft || this.keys.ShiftRight;
-    if (this.playerScoped && shiftHeld && !this.breathLatched && this.breath > 0) {
+    const steady = this.steadyHeld;
+    if (this.playerScoped && steady && !this.breathLatched && this.breath > 0) {
       this.steadying = true;
       this.breath = Math.max(0, this.breath - dt / BREATH_HOLD);
       if (this.breath === 0) {
@@ -1024,10 +1073,9 @@ export class Game {
       this.steadying = false;
       this.breath = Math.min(1, this.breath + dt / BREATH_RECOVER);
     }
-    if (!shiftHeld) this.breathLatched = false;
+    if (!steady) this.breathLatched = false;
     this.postJerkT = Math.max(0, this.postJerkT - dt);
 
-    this.updateMyGlint(dt);
 
     if (this.bot) {
       this.bot.update(dt);
@@ -1045,9 +1093,10 @@ export class Game {
       this.aimSendTimer -= dt;
       if (this.aimSendTimer <= 0) {
         this.aimSendTimer = 0.125;
-        this.net.send({ t: 'aim', yaw: this.me.yaw, pitch: this.me.pitch });
+        this.net.send({ t: 'aim', yaw: this.me.yaw, pitch: this.me.pitch, up: this.playerScoped });
       }
     }
+    this.updateGlints(dt);
     if (this.enemy.rig) {
       this.orientRig(this.enemy.group, this.enemy.pos, this.enemy.yaw, this.enemy.pose);
     } else {
@@ -1173,7 +1222,7 @@ export class Game {
     const bearing = Math.atan2(-(ex - this.me.feet.x), this.me.feet.z);
     // The marker points at the enemy's half, never at the enemy.
     this.hud.compass(this.me.yaw, p === 'hide' || p === 'countdown' ? (this.me.yaw - bearing) * 180 / Math.PI : null);
-    this.hud.phase({ hide: this.me.locked ? 'Waiting' : 'Hide', countdown: 'Get ready', snipe: 'Hunt' }[p] || 'Round over', this.phaseT, hiding ? 'hide' : p === 'snipe' ? 'snipe' : '');
+    this.hud.phase({ hide: this.me.locked ? 'Waiting' : 'Hide', countdown: 'Get ready', snipe: 'Hunt' }[p] || 'Round over', this.phaseT, hiding ? 'hide' : p === 'snipe' ? (this.byMouse ? 'snipeMouse' : 'snipe') : '');
     const fair = this.fairEyes.reduce((n, v) => n + v, 0) >= MIN_FAIR;
     this.hud.cover(hiding, fair ? Math.max(this.playerExposure, 2) : Math.min(this.playerExposure, 1), 2, POSE_LABEL[this.myPose],
       this.net && this.enemy.locked ? this.pairOK : null);

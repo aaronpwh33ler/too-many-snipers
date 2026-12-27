@@ -100,7 +100,7 @@ A **match** is a series of **rounds**; each round has four phases. State lives i
 |---|---|---|
 | **hide** | 30 s (`HIDE_TIME`) | Both players move freely inside their own half, choose a pose, and **lock in** (`E`). A glowing fence marks the hide zone; a red compass marker points at the enemy half. The enemy is **invisible** — both hide simultaneously. You cannot lock in from an unfair spot (see §7). |
 | **countdown** | 3 s (`COUNTDOWN`) | Both locked. Positions & poses frozen. Beeps. Against the bot, the engine guarantees its spot is visible from where *you* locked in. |
-| **snipe** | up to 150 s (`SNIPE_TIME`) | The hunt. Right-click to scope, scroll to change zoom, hold Shift to steady breath, left-click to fire (bolt-action, ~2.6 s recycle). First accurate hit ends the round. If the timer expires with no hit → **stalemate**, no points. |
+| **snipe** | up to 150 s (`SNIPE_TIME`) | The hunt. Without a mouse: hold Shift (or tap C) to scope, W/S to zoom, F to steady breath, Space to fire. With one: right-click to scope, scroll to zoom, Shift to steady, left-click to fire (bolt-action, ~2.6 s recycle). First accurate hit ends the round. If the timer expires with no hit → **stalemate**, no points. |
 | **roundEnd** | 5 s (`ROUND_END_TIME`) | Winner/loser banner; the loser's position is revealed with a marker. Then either the next round starts or the match ends. |
 
 **Win condition:** first player to `scoreToWin` round-wins takes the match
@@ -114,7 +114,7 @@ multiplayer). A stalemate awards nobody and re-hides.
   pass through them.
 - Bolt-action recycle is `BOLT_TIME = 2.6 s`; you cannot fire again until it clears.
 
-**Breath / sway:** while scoped the view sways on layered sines. Holding Shift
+**Breath / sway:** while scoped the view sways on layered sines. Holding your breath
 freezes the sway completely but drains a reserve over `BREATH_HOLD = 1.7 s`; empty
 it and the reticle jerks, then breathes hard (`postJerk`) for 2 s. Reserve refills
 over `BREATH_RECOVER = 5 s`.

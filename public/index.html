@@ -20,30 +20,30 @@
 <body>
 
 <div id="menu" class="overlay">
-  <div id="backdrop"></div>
-  <img id="titleArt" src="./assets/title.png" alt="Too Many Snipers">
-  <button id="btnSettings" aria-label="Settings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="2.6"/><circle cx="8" cy="17" r="2.6"/></svg></button>
+  <div id="scene" aria-hidden="true"><div class="shot"></div><div class="shot"></div></div>
+  <canvas id="motes" aria-hidden="true"></canvas>
+  <div id="shade" aria-hidden="true"></div>
+  <canvas id="previewCanvas"></canvas>
 
-  <div id="showcase">
-    <canvas id="previewCanvas"></canvas>
-    <div class="pickers">
-      <div class="picker"><button id="charPrev" aria-label="Previous operative">&#8249;</button><div><h2>Operative</h2><b id="charName">—</b><p id="charDesc"></p></div><button id="charNext" aria-label="Next operative">&#8250;</button></div>
-      <div class="picker"><button id="gunPrev" aria-label="Previous rifle">&#8249;</button><div><h2>Rifle</h2><b id="gunName">—</b><p id="gunDesc"></p></div><button id="gunNext" aria-label="Next rifle">&#8250;</button></div>
-    </div>
+  <header>
+    <img id="titleArt" src="./assets/title.png" alt="Too Many Snipers">
+    <button id="btnSettings" aria-label="Settings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="2.6"/><circle cx="8" cy="17" r="2.6"/></svg></button>
+  </header>
+
+  <div id="loadout">
+    <div class="picker"><button id="charPrev" aria-label="Previous operative"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button><div><h2>Operative</h2><b id="charName">—</b><div class="ticks" id="charTicks"></div></div><button id="charNext" aria-label="Next operative"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></button></div>
+    <div class="picker"><button id="gunPrev" aria-label="Previous rifle"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button><div><h2>Rifle</h2><b id="gunName">—</b><div class="ticks" id="gunTicks"></div></div><button id="gunNext" aria-label="Next rifle"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></button></div>
   </div>
 
   <div id="play">
-    <div class="modes" role="tablist">
-      <button id="tabBot" class="on" role="tab"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="7.5"/><path d="M12 2v5M12 17v5M2 12h5M17 12h5"/></svg>Solo</button>
-      <button id="tabFriend" role="tab"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="8.5" cy="8" r="3.4"/><path d="M2.5 20c0-4 2.6-6.4 6-6.4s6 2.4 6 6.4M15.5 4.9a3.4 3.4 0 0 1 0 6.2M17.5 14c2.5.8 4 3 4 6"/></svg>With a friend</button>
-    </div>
+    <div class="modes" role="tablist"><button id="tabBot" class="on" role="tab">Solo</button><button id="tabFriend" role="tab">With a friend</button></div>
 
     <div id="setup">
       <div class="mapinfo"><b id="mapName"></b><span id="mapDesc"></span></div>
       <div id="mapCards"></div>
-      <div class="split">
-        <div><h2>First to</h2><div class="seg" id="segScore"></div></div>
-        <div id="diffField"><h2>Bot skill</h2><div class="seg" id="segDiff"></div></div>
+      <div class="opts">
+        <div class="opt"><h2>First to</h2><div class="seg" id="segScore"></div></div>
+        <div class="opt" id="diffField"><h2>Bot skill</h2><div class="seg" id="segDiff"></div></div>
       </div>
     </div>
 
@@ -51,7 +51,7 @@
     <div id="panelFriend" class="hidden">
       <div id="friendMain">
         <button id="btnHost" class="go">Host match</button>
-        <form id="joinForm"><input id="joinCode" maxlength="4" placeholder="CODE" aria-label="Room code" autocomplete="off" autocapitalize="characters"><button id="btnJoin" class="alt" type="submit">Join</button></form>
+        <form id="joinForm"><input id="joinCode" maxlength="4" placeholder="Friend's code" aria-label="Room code" autocomplete="off" autocapitalize="characters"><button id="btnJoin" class="alt" type="submit">Join</button></form>
       </div>
       <div id="hostInfo" class="hidden">
         <p>Your room code</p>
@@ -68,7 +68,8 @@
   <div class="card"><h1>Settings</h1>
     <div><h2>Graphics</h2><div class="seg" id="segGfx"></div><p id="gfxNote"></p></div>
     <label class="slide">Volume<input data-set="volume" type="range" min="0" max="1" step="0.05"></label>
-    <label class="slide">Look speed<input data-set="look" type="range" min="0.4" max="2" step="0.05"></label>
+    <label class="slide">Menu music<input data-set="music" type="range" min="0" max="1" step="0.05"></label>
+    <label class="slide">Look speed<input data-set="look" type="range" min="0.2" max="2" step="0.05"></label>
     <button id="btnSettingsDone" class="go">Done</button></div>
 </div>
 

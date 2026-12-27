@@ -141,6 +141,25 @@ export function heartbeat(level) { play('heart', { gain: 0.25 + level * 0.75 });
 export function scope(up) { play(up ? 'scopeUp' : 'scopeDown', { gain: 0.45 }); }
 export function zoom() { play('zoom', { gain: 0.35 }); }
 export function lockIn() { play('lock', { gain: 0.5 }); }
+// The menu's low drone. Fades in on the first tap (browsers allow no sooner),
+// out as a match loads. The file carries half a second of padding either side.
+let tune = null, tuneWanted = false;
+const tuneLevel = () => settings.music * 0.55;
+export async function music(on) {
+  tuneWanted = on; const c = ac();
+  if (!on) {
+    if (tune) { const { src, g } = tune; g.gain.cancelScheduledValues(c.currentTime); g.gain.setTargetAtTime(0, c.currentTime, 0.7); src.stop(c.currentTime + 4); }
+    tune = null; buf.menuDrone = null; return; // half a minute of memory back for the match
+  }
+  if (tune) return;
+  try { buf.menuDrone ||= await c.decodeAudioData(await (await fetch('./assets/sfx/menuDrone.mp3')).arrayBuffer()); } catch (e) { return; }
+  if (!tuneWanted || tune) return;
+  const src = c.createBufferSource(), g = c.createGain(); src.buffer = buf.menuDrone; src.loop = true; src.loopStart = 0.5; src.loopEnd = 72.5;
+  g.gain.value = 0; src.connect(g).connect(dry); src.start(0, 0.5); tune = { src, g };
+  const rise = () => { if (tune?.src === src) g.gain.setTargetAtTime(tuneLevel(), c.currentTime, 1.6); };
+  if (c.state === 'running') rise(); else c.addEventListener('statechange', function up() { if (c.state === 'running') { c.removeEventListener('statechange', up); rise(); } });
+}
+export function setMusic() { if (tune) tune.g.gain.setTargetAtTime(tuneLevel(), ctx.currentTime, 0.1); }
 export function click() { play('click', { gain: 0.3 }); }
 export function tick(last) { play('zoom', { gain: last ? 0.8 : 0.5, rate: last ? 0.7 : 0.9, wet: last ? 0.4 : 0 }); }
 

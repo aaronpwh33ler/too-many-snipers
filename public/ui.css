@@ -27,41 +27,45 @@ button { cursor: pointer; background: none; border: 0; }
 .alt:hover { background: rgba(239, 233, 218, .2); }
 
 /* ---------- Menu ---------- */
-#menu { display: grid; grid-template: 1fr / minmax(400px, 480px) 1fr; overflow: hidden; isolation: isolate; }
-#backdrop { position: absolute; inset: -12px; z-index: -1; background: var(--ink) center/cover; transition: background-image .5s; }
-#backdrop::after { content: ''; position: absolute; inset: 0; background: linear-gradient(90deg, rgba(14, 16, 11, .72), rgba(14, 16, 11, .05) 60%), linear-gradient(0deg, rgba(14, 16, 11, .7), transparent 40%); }
-#titleArt { position: absolute; z-index: 2; top: max(26px, var(--t)); left: clamp(24px, 4vw, 60px); width: clamp(150px, 27vh, 250px); filter: drop-shadow(0 5px 12px rgba(0, 0, 0, .55)); pointer-events: none; }
-#btnSettings { position: absolute; z-index: 3; top: max(20px, var(--t)); right: max(20px, var(--r)); width: 48px; height: 48px; display: grid; place-items: center; border-radius: 6px; background: var(--glass); }
-#btnSettings:hover { background: rgba(40, 43, 33, .9); } #btnSettings svg, .modes svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
-#play { grid-area: 1 / 1; align-self: end; display: grid; gap: 16px; margin: 0 0 clamp(20px, 5vh, 52px) clamp(24px, 4vw, 60px); padding: 18px; border-radius: 10px; background: rgba(20, 22, 16, .9); box-shadow: 0 18px 50px rgba(0, 0, 0, .4); }
-.modes { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; padding: 4px; border-radius: 8px; background: rgba(0, 0, 0, .38); }
-.modes button { display: flex; align-items: center; justify-content: center; gap: 9px; height: 46px; border-radius: 5px; font-size: 19px; font-weight: 500; color: var(--dust); transition: background .15s, color .15s; }
-.modes button:hover { color: var(--bone); } .modes .on { background: rgba(239, 233, 218, .15); color: var(--bone); } .modes .on svg { color: var(--brass-hi); }
-#setup { display: grid; gap: 14px; }
-.mapinfo { display: flex; align-items: baseline; gap: 12px; margin-bottom: -5px; } .mapinfo b { font-size: 30px; font-weight: 700; line-height: 1.1; } .mapinfo span { font-size: 16px; color: var(--dust); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#menu { overflow: hidden; isolation: isolate; background: var(--ink); --edge: max(clamp(24px, 4.6vw, 84px), env(safe-area-inset-left)); }
+#scene { position: absolute; inset: 0; z-index: -4; }
+.shot { position: absolute; inset: -3%; background: center/cover; opacity: 0; transition: opacity 1.1s ease; animation: drift 46s ease-in-out infinite alternate; will-change: transform; } .shot.on { opacity: 1; }
+@keyframes drift { from { transform: scale(1.02) translate3d(-.8%, .4%, 0); } to { transform: scale(1.09) translate3d(1.2%, -.9%, 0); } }
+#motes, #shade, #previewCanvas { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; } #motes { z-index: -3; }
+#shade { z-index: -1; background: linear-gradient(90deg, rgba(10, 11, 8, .9) 0, rgba(10, 11, 8, .62) 26%, transparent 56%), linear-gradient(0deg, rgba(10, 11, 8, .92) 0, rgba(10, 11, 8, .35) 17%, transparent 36%); }
+#previewCanvas { z-index: -2; left: 34%; width: 66%; }
+#menu header { position: absolute; z-index: 3; top: max(clamp(20px, 5vh, 48px), var(--t)); left: var(--edge); right: max(clamp(20px, 3vw, 48px), var(--r)); display: flex; justify-content: space-between; align-items: flex-start; pointer-events: none; }
+#titleArt { width: clamp(150px, 31vh, 290px); filter: drop-shadow(0 6px 18px rgba(0, 0, 0, .6)); }
+#btnSettings { pointer-events: auto; width: 48px; height: 48px; display: grid; place-items: center; border-radius: 50%; color: var(--bone); transition: background .15s, transform .25s; } #btnSettings:hover { background: rgba(239, 233, 218, .14); }
+#menu svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+#play { position: absolute; left: var(--edge); bottom: max(clamp(24px, 6vh, 60px), var(--b)); width: clamp(360px, 31vw, 460px); display: grid; gap: clamp(14px, 2.4vh, 22px); }
+.modes { display: flex; gap: 26px; }
+.modes button { position: relative; height: 40px; font-size: 21px; font-weight: 500; color: rgba(239, 233, 218, .58); transition: color .15s; }
+.modes button::after { content: ''; position: absolute; left: 0; right: 0; bottom: 0; height: 3px; background: var(--brass); transform: scaleX(0); transform-origin: 0; transition: transform .22s ease; }
+.modes button:hover { color: var(--bone); } .modes .on { color: var(--bone); } .modes .on::after { transform: none; }
+#setup { display: grid; gap: clamp(12px, 2vh, 18px); }
+.mapinfo b { display: block; font-size: clamp(46px, 9vh, 84px); font-weight: 700; line-height: .98; text-shadow: 0 3px 22px rgba(0, 0, 0, .5); } .mapinfo span { display: block; margin-top: 6px; font-size: 18px; color: #cfcbb8; }
 #mapCards { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
-.mapcard { position: relative; aspect-ratio: 1; border-radius: 6px; background: center/cover #333; filter: brightness(.62) saturate(.8); transition: filter .15s, transform .15s; }
-.mapcard:hover { filter: brightness(.9); } .mapcard.on { filter: none; box-shadow: 0 0 0 2px #14160f, 0 0 0 5px var(--brass); }
-.mapcard.on::after { content: ''; position: absolute; left: 50%; bottom: -13px; margin-left: -6px; border: 6px solid transparent; border-top-color: var(--brass); }
-.split { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; } .split h2 { margin-bottom: 5px; } .friend .split { grid-template-columns: 1fr; }
-.seg { display: flex; padding: 3px; border-radius: 6px; background: rgba(0, 0, 0, .38); }
-.seg button { flex: 1; height: 36px; border-radius: 4px; font-size: 17px; color: var(--dust); }
-.seg button:hover { color: var(--bone); } .seg button.on { background: var(--bone); color: var(--ink); font-weight: 600; }
-#play .go { height: 58px; font-size: 24px; border-radius: 6px; }
-#friendMain, #hostInfo { display: grid; gap: 10px; } #hostInfo { text-align: center; }
-#joinForm { display: grid; grid-template-columns: 1fr 120px; gap: 8px; } #joinForm button { height: 52px; font-size: 20px; border-radius: 6px; }
-#joinCode { height: 52px; min-width: 0; border-radius: 6px; border: 1px solid var(--line); background: rgba(0, 0, 0, .38); text-align: center; text-transform: uppercase; font-size: 24px; letter-spacing: .3em; padding-left: .3em; }
-#joinCode::placeholder { color: rgba(169, 168, 148, .7); }
+.mapcard { position: relative; aspect-ratio: 1.5; border-radius: 3px; background: center/cover #333; opacity: .62; transition: opacity .15s; }
+.mapcard:hover { opacity: .9; } .mapcard.on { opacity: 1; box-shadow: 0 0 0 2px var(--brass-hi); }
+.opts { display: grid; gap: 2px; } .opt { display: flex; align-items: center; justify-content: space-between; height: 44px; border-top: 1px solid var(--line); } .opt:last-child { border-bottom: 1px solid var(--line); } .opt h2 { font-size: 17px; color: #cfcbb8; }
+.seg { display: flex; }
+.seg button { min-width: 44px; height: 42px; padding: 0 11px; font-size: 18px; color: rgba(239, 233, 218, .55); transition: color .12s; }
+.seg button:hover { color: var(--bone); } .seg button.on { color: var(--brass-hi); font-weight: 600; }
+#play .go { height: 60px; font-size: 25px; border-radius: 3px; }
+#friendMain, #hostInfo { display: grid; gap: 10px; } #hostInfo p { font-size: 18px; color: #cfcbb8; }
+#joinForm { display: grid; grid-template-columns: 1fr 112px; gap: 8px; } #joinForm button { height: 52px; font-size: 20px; border-radius: 3px; }
+#joinCode { height: 52px; min-width: 0; padding: 0 16px; border-radius: 3px; border: 1px solid rgba(239, 233, 218, .3); background: rgba(10, 11, 8, .5); text-transform: uppercase; font-size: 22px; letter-spacing: .2em; }
+#joinCode::placeholder { color: #b9b5a2; text-transform: none; letter-spacing: 0; font-size: 18px; }
 /* Came from an invite link: joining is the only thing left to do. */
 .invited.friend #setup, .invited #btnHost { display: none; }
-#roomCode { font-size: 64px; font-weight: 700; line-height: 1; letter-spacing: .16em; padding-left: .16em; color: var(--brass-hi); }
-#netStatus { font-size: 16px; text-align: center; color: var(--bone); } #netStatus:empty { display: none; } #netStatus.err { color: #ff8a78; }
-#showcase { grid-area: 1 / 2; display: flex; flex-direction: column; min-height: 0; min-width: 0; }
-#previewCanvas { flex: 1; width: 100%; min-height: 0; }
-.pickers { display: flex; justify-content: center; gap: 12px; padding: 0 24px clamp(20px, 5vh, 52px); }
-.picker { display: grid; grid-template-columns: 48px 1fr 48px; align-items: center; width: 290px; padding: 8px 2px; background: var(--glass); border-radius: 8px; text-align: center; }
-.picker b { display: block; font-size: 22px; font-weight: 600; line-height: 1.15; text-transform: capitalize; } .picker p { font-size: 14px; color: var(--dust); } .picker h2 { font-size: 14px; }
-.picker button { height: 100%; min-height: 46px; font-size: 32px; color: var(--dust); } .picker button:hover { color: var(--brass-hi); }
+#roomCode { font-size: 84px; font-weight: 700; line-height: 1; letter-spacing: .14em; color: var(--brass-hi); }
+#netStatus { font-size: 17px; color: var(--bone); } #netStatus:empty { display: none; } #netStatus.err { color: #ff8a78; }
+#loadout { position: absolute; right: max(clamp(20px, 3vw, 48px), var(--r)); left: 46%; bottom: max(clamp(24px, 6vh, 60px), var(--b)); display: flex; justify-content: center; gap: clamp(12px, 2.4vw, 40px); }
+.picker { display: grid; grid-template-columns: 48px minmax(120px, 190px) 48px; align-items: center; text-align: center; }
+.picker h2 { font-size: 15px; color: #cfcbb8; } .picker b { display: block; font-size: clamp(22px, 3.4vh, 30px); font-weight: 600; line-height: 1.2; text-transform: capitalize; text-shadow: 0 2px 10px rgba(0, 0, 0, .6); }
+.picker button { display: grid; place-items: center; width: 48px; height: 64px; color: rgba(239, 233, 218, .7); transition: color .12s, transform .12s; } .picker button:hover { color: var(--brass-hi); } #charPrev:active, #gunPrev:active { transform: translateX(-3px); } #charNext:active, #gunNext:active { transform: translateX(3px); }
+.ticks { display: flex; justify-content: center; gap: 5px; margin-top: 7px; } .ticks i { width: 10px; height: 3px; background: rgba(239, 233, 218, .28); transition: background .2s, width .2s; } .ticks i.on { width: 20px; background: var(--brass-hi); }
 #settings { z-index: 40; } #settings h2 { margin-bottom: 5px; } #settings .card p { margin-top: 6px; font-size: 15px; }
 
 /* ---------- Loading ---------- */
@@ -107,6 +111,8 @@ button { cursor: pointer; background: none; border: 0; }
 @media (max-width: 1080px) { #hint { bottom: calc(var(--b) + 104px); } }
 
 /* On the glass, only the sight picture matters. */
+#hud.scoped > #bannerBox:not(.bad):not(.good) { opacity: 0; transition: none; } /* never cover the glass */
+#hud::before { content: ''; position: absolute; inset: 0 0 auto; height: 130px; background: radial-gradient(60% 100% at 50% 0, rgba(14, 16, 11, .55), transparent); pointer-events: none; } .cine #hud::before, #hud.scoped::before { display: none; }
 #hud.scoped > #topBar, #hud.scoped > #compass, #hud.scoped > #hint, #hud.scoped > #rifle { opacity: 0; }
 
 /* ---------- Scope ---------- */
@@ -162,30 +168,32 @@ body.touch #scope { --sr: 48.5vmin; }
 
 /* ---------- Small screens ---------- */
 @media (max-height: 560px) and (orientation: landscape) {
-  #menu { grid-template-columns: minmax(310px, 53%) 1fr; }
-  #titleArt { top: calc(var(--t) + 58px); left: auto; right: var(--r); width: 88px; } #btnSettings { top: var(--t); right: var(--r); }
-  #play { align-self: center; gap: 9px; margin: 6px 0 max(6px, env(safe-area-inset-bottom)) var(--l); padding: 10px 12px; max-height: calc(100% - 12px); overflow-y: auto; scrollbar-width: none; }
-  .modes button { height: 40px; font-size: 17px; } #setup { gap: 9px; } .mapinfo { margin-bottom: -3px; } .mapinfo b { font-size: 22px; } .mapinfo span { font-size: 14px; } .mapcard { aspect-ratio: 1.75; }
-  .split h2 { display: none; } .seg button { height: 32px; font-size: 15px; } #segScore::before { content: 'First to'; padding: 0 4px 0 7px; align-self: center; font-size: 14px; color: var(--dust); }
-  #play .go { height: 46px; font-size: 21px; } #friendMain { grid-template-columns: 1fr 1fr; } .invited #friendMain { grid-template-columns: 1fr; } #joinForm { grid-template-columns: 1fr 64px; } #joinCode, #joinForm button { height: 46px; } #joinCode { font-size: 19px; letter-spacing: .15em; padding-left: .15em; }
-  #hostInfo { grid-template-columns: 1fr 1fr; align-items: center; } #hostInfo p { text-align: right; } #roomCode { font-size: 38px; text-align: left; } #hostInfo .alt { height: 46px; }
-  .pickers { padding: 0 var(--r) max(8px, env(safe-area-inset-bottom)) 12px; gap: 8px; } .picker { width: 50%; grid-template-columns: 40px 1fr 40px; padding: 0; } .picker p { display: none; } .picker h2 { font-size: 12px; line-height: 1.1; } .picker b { font-size: 16px; }
+  #menu { --edge: max(20px, env(safe-area-inset-left)); } #menu header { top: var(--t); } #titleArt { position: fixed; right: calc(var(--r) + 54px); width: 84px; }
+  #btnSettings { margin-left: auto; margin-top: -4px; }
+  #play { top: 0; bottom: 0; align-content: center; width: min(47%, 420px); gap: 10px; padding: 8px 4px; margin-left: -4px; overflow-y: auto; scrollbar-width: none; }
+  .modes { gap: 22px; } .modes button { height: 34px; font-size: 18px; } #setup { gap: 9px; }
+  .mapinfo { display: flex; align-items: baseline; gap: 12px; } .mapinfo b { font-size: 38px; } .mapinfo span { margin: 0; font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } .mapcard { aspect-ratio: 1.8; }
+  .opt { height: 38px; } .opt h2 { font-size: 15px; } .seg button { height: 38px; min-width: 40px; font-size: 16px; }
+  #play .go { height: 48px; font-size: 21px; } #friendMain { grid-template-columns: 1fr 1fr; } .invited #friendMain { grid-template-columns: 1fr; } #joinForm { grid-template-columns: 1fr 60px; } #joinCode, #joinForm button { height: 48px; } #joinCode { font-size: 18px; letter-spacing: .12em; padding: 0 10px; } #joinCode::placeholder { font-size: 15px; }
+  #roomCode { font-size: 60px; } #hostInfo .alt { height: 44px; }
+  #loadout { left: 50%; right: var(--r); bottom: max(8px, env(safe-area-inset-bottom)); gap: 6px; } .picker { width: 50%; grid-template-columns: 42px 1fr 42px; } .picker h2 { font-size: 13px; line-height: 1.1; } .picker b { font-size: 19px; } .picker button { width: 42px; height: 52px; } .ticks { gap: 3px; margin-top: 4px; } .ticks i { width: 7px; } .ticks i.on { width: 14px; }
+  #previewCanvas { left: 42%; width: 58%; }
   #topBar { gap: 10px; } #clock { min-width: 84px; padding: 2px 10px 3px; } #timer { font-size: 27px; } #phaseName { font-size: 13px; }
   #compass { width: 250px; height: 27px; top: calc(var(--t) + 50px); } #subBanner { font-size: 16px; } #bannerBox { top: 32%; padding-block: 8px; } #banner { font-size: 34px; }
   .card { gap: 9px; padding: 16px 22px; } .card h1 { font-size: 34px; } .card .go, .card .alt { height: 44px; } .slide input { height: 30px; }
 }
-@media (max-width: 620px) and (max-height: 560px) { .seg button { font-size: 14px !important; } #segScore::before { content: 'To'; } .modes svg { display: none; } #titleArt { display: none; } #hostInfo .go { font-size: 17px !important; } }
+@media (max-width: 620px) and (max-height: 560px) { #titleArt { display: none; } .mapinfo span { display: none; } .seg button { min-width: 34px; padding: 0 7px; font-size: 15px; } }
 @media (max-height: 350px) and (orientation: landscape) { #touch { --s: 64px; --m: 88px; } .tb { font-size: 13px; } .tb[data-act=breath] { width: 82px; height: 82px; } .tb[data-act=zoom] { bottom: calc(var(--b) + 102px); } }
 @media (max-width: 760px) and (orientation: portrait) {
-  #menu { display: flex; flex-direction: column; }
-  #backdrop::after { background: linear-gradient(0deg, rgba(14, 16, 11, .9) 30%, rgba(14, 16, 11, .1) 75%); }
-  #titleArt { top: var(--t); left: 18px; width: clamp(110px, 32vw, 150px); } #btnSettings { top: var(--t); right: 16px; }
-  #showcase { flex: 1 1 0; min-height: 190px; } .pickers { padding: 0 16px 10px; gap: 8px; } .picker { width: 50%; grid-template-columns: 42px 1fr 42px; padding: 2px 0; } .picker p { display: none; } .picker h2 { font-size: 13px; line-height: 1.1; } .picker b { font-size: 18px; }
-  #play { align-self: stretch; flex: none; gap: 14px; margin: 0; padding: 14px 16px calc(var(--b) + 2px); border-radius: 16px 16px 0 0; background: #191b14; }
-  #setup { gap: 13px; } .mapinfo b { font-size: 26px; } .mapinfo span { font-size: 15px; } .mapcard { aspect-ratio: 1.08; } .seg button { height: 40px; font-size: 16px; }
+  #menu { --edge: 20px; display: flex; flex-direction: column; justify-content: flex-end; gap: 12px; padding: 0 20px calc(var(--b) + 2px); } #menu header { top: var(--t); right: 12px; } #titleArt { width: clamp(112px, 33vw, 150px); }
+  #shade { background: linear-gradient(0deg, #0c0d0a 0, rgba(12, 13, 10, .96) 46%, rgba(12, 13, 10, .55) 58%, transparent 72%), linear-gradient(180deg, rgba(10, 11, 8, .55), transparent 22%); }
+  #previewCanvas { left: 0; width: 100%; height: 56%; } .shot { background-position: 66% 0; inset: -3% -3% 34%; }
+  #play { position: static; width: auto; gap: 14px; } #setup { gap: 12px; }
+  .mapinfo { display: flex; align-items: baseline; gap: 12px; } .mapinfo b { font-size: 40px; } .mapinfo span { margin: 0; font-size: 16px; } .modes button { height: 38px; font-size: 20px; }
+  #loadout { position: static; margin: 0 -8px; gap: 4px; } .picker { width: 50%; grid-template-columns: 44px 1fr 44px; } .picker button { width: 44px; } .picker h2 { font-size: 14px; } .picker b { font-size: 22px; } .ticks { gap: 4px; } .ticks i { width: 8px; } .ticks i.on { width: 16px; }
   #compass { width: 260px; height: 28px; } #subBanner { font-size: 17px; } #bannerBox { top: 27%; }
   body.touch #cover { left: 50%; top: calc(var(--t) + 98px); width: 220px; margin-left: -110px; }
 }
-@media (max-height: 600px) and (orientation: portrait) { #play { gap: 10px; } #setup { gap: 10px; } .mapcard { aspect-ratio: 1.5; } #play .go { height: 50px; } #showcase { min-height: 150px; } }
+@media (max-height: 600px) and (orientation: portrait) { #play { gap: 9px; } #setup { gap: 8px; } .mapinfo b { font-size: 32px; } .mapcard { aspect-ratio: 2; } .opt { height: 40px; } #play .go { height: 50px; } #previewCanvas { height: 50%; } }
 @media (max-width: 400px) and (orientation: portrait) { #touch { --s: 70px; --m: 94px; } }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }

@@ -12,3 +12,6 @@ Wind                                       https://opengameart.org/content/wind1
 Forest Ambience                            https://opengameart.org/content/forest-ambience
 Ambient Bird Sounds                        https://opengameart.org/content/ambient-bird-sounds
 Heartbeat Sounds                           https://opengameart.org/content/heartbeat-sounds
+
+Menu music (built by tools/build-music.py):
+dark ambient drone - Tsorthan Grove        https://opengameart.org/content/dark-ambient-drone

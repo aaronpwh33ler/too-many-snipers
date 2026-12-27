@@ -219,7 +219,12 @@ export function buildWorld(seed, mapId = 'canyon', level = null) {
     if (scale !== 1 || g.scale.x !== 1) g.scale.setScalar(scale);
     g.quaternion.setFromAxisAngle(_up, rot);
     if (e.align) {
-      const d = 1.1, hx = getHeight(x + d, z) - getHeight(x - d, z), hz = getHeight(x, z + d) - getHeight(x, z - d);
+      let d = 1.1, hx, hz;
+      if (e.foot >= 2) { // long things rest on their ends, not on the middle
+        d = e.foot * scale * 0.72; const c = Math.cos(rot), n = Math.sin(rot), F = getHeight(x + n * d, z + c * d), B = getHeight(x - n * d, z - c * d), w = d * 0.5, R = getHeight(x + c * w, z - n * w), L = getHeight(x - c * w, z + n * w);
+        const along = F - B, across = (R - L) * 2; hx = n * along + c * across; hz = c * along - n * across;
+        g.position.y += (F + B + R + L) / 4 - getHeight(x, z);
+      } else { hx = getHeight(x + d, z) - getHeight(x - d, z); hz = getHeight(x, z + d) - getHeight(x, z - d); }
       g.quaternion.premultiply(_q.setFromUnitVectors(_up, _n.set(-hx, 2 * d, -hz).normalize()));
     }
     g.updateMatrixWorld(true);
@@ -292,11 +297,17 @@ export function buildWorld(seed, mapId = 'canyon', level = null) {
     rand: opts.rand || rand, land, mapId, map, density: opts.density || 1, ground: getHeight, steep: slopeAt,
   });
 
-  const props = level && Array.isArray(level.props) ? level.props.filter((p) => CATALOG[p.type]) : dress();
+  let props = level && Array.isArray(level.props) ? level.props.filter((p) => CATALOG[p.type]) : dress();
+  // No car parked with its wheels in the air: the ground under it must be near enough flat.
+  const parks = (p) => {
+    const c = Math.cos(p.rot || 0), n = Math.sin(p.rot || 0), h = (a, b) => getHeight(p.x + n * a + c * b, p.z + c * a - n * b), q = [h(1.6, 0.8), h(1.6, -0.8), h(-1.6, 0.8), h(-1.6, -0.8)], mid = (q[0] + q[1] + q[2] + q[3]) / 4;
+    return Math.abs(q[0] - q[1] - q[2] + q[3]) / 4 < 0.12 && Math.abs(h(0, 0) - mid) < 0.2 && Math.abs(q[0] + q[1] - q[2] - q[3]) < 2.6;
+  };
   let lods = [], batched = [];
   {
     paintRocks();
     levelGround(props);
+    if (!level) props = props.filter((p) => p.type !== 'car' || parks(p));
     refreshMesh();
     const bag = [];
     props.forEach((p, i) => {

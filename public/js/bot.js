@@ -1,16 +1,19 @@
-// Bot opponent. It picks a sneaky-but-legal hiding spot, then scans your half
-// of the map. Detection builds while you're in its view cone with line-of-sight —
-// faster if you're exposed, close, scoped (glint), or you just fired. Once it
-// spots you it takes aim and starts shooting, getting more accurate each shot.
+// Bot opponent. It picks a sneaky-but-legal hiding spot, then searches your half
+// through its scope. It only learns about you while its scope is really near
+// you, so the glint you see is honest: it sweeps past, comes back closer,
+// steadies, then fires. The first shot is often a near miss; later ones aren't.
 
 import * as THREE from 'three';
 import { POSE_HEIGHTS } from './soldier.js';
 
+// rate: how fast looking near you gives you away. hunch: how often it checks
+// your area without a reason. react: seconds to answer your missed shot.
 const DIFFICULTY = {
-  easy:   { rate: 0.55, aimTime: 2.6, acc: [0.40, 0.55, 0.70], scanPause: 3.2 },
-  normal: { rate: 1.0,  aimTime: 1.9, acc: [0.55, 0.70, 0.85], scanPause: 2.4 },
-  hard:   { rate: 1.6,  aimTime: 1.3, acc: [0.70, 0.85, 0.95], scanPause: 1.8 },
+  easy:   { rate: 0.13, hunch: 0.13, aimTime: 3.6, acc: [0.15, 0.34, 0.52, 0.65], scanPause: 2.8, react: 4.6 },
+  normal: { rate: 0.18, hunch: 0.18, aimTime: 2.8, acc: [0.30, 0.52, 0.70, 0.80], scanPause: 2.2, react: 3.3 },
+  hard:   { rate: 0.36, hunch: 0.28, aimTime: 2.1, acc: [0.52, 0.74, 0.88, 0.94], scanPause: 1.6, react: 2.2 },
 };
+const NOTICE = 0.2; // rad: how near its scope must point before it can notice you
 
 export class Bot {
   constructor(game, difficulty = 'normal') {
@@ -30,7 +33,7 @@ export class Bot {
     this.scanTimer = 0;
     this.losTimer = 0;
     this.hasLOS = false;
-    this.glintTimer = 0.3;
+    this.scoped = false; this.restT = 1.2 + Math.random(); // eye off the glass now and then
     this.yaw = 0; this.pitch = 0;
     this.targetYaw = 0; this.targetPitch = 0;
     this.spot = null;
@@ -70,10 +73,9 @@ export class Bot {
     if (this.state === 'hiding') this.state = 'scanning';
     const cfg = this.cfg;
 
-    // Same rule as yours: its scope only glints while pointed close to you.
-    const onYou = g.aimedNear(this.eyePos(), this.yaw, this.pitch, g.me.feet, g.myPose);
-    this.glintTimer = onYou ? this.glintTimer - dt : Math.max(this.glintTimer - dt, 0.3);
-    if (onYou && this.glintTimer <= 0) { this.glintTimer = 2.4; g.showEnemyGlint(); }
+    this.restT -= dt;
+    if (this.state === 'aiming') this.scoped = true;
+    else if (this.restT <= 0) { this.scoped = !this.scoped; this.restT = this.scoped ? 7 + Math.random() * 8 : 1.2 + Math.random() * 1.6; }
 
     // Line-of-sight check, throttled.
     this.losTimer -= dt;
@@ -93,7 +95,9 @@ export class Bot {
       this.scanTimer -= dt;
       if (this.scanTimer <= 0) {
         this.scanTimer = cfg.scanPause + Math.random() * 1.5;
-        const p = g.world.randomPointOnSide(-this.sideSign);
+        // Half a feel for where you are, tightening as it grows suspicious.
+        const near = this.hasLOS && Math.random() < cfg.hunch + this.detect * 0.5, p = near ? g.me.feet.clone() : g.world.randomPointOnSide(-this.sideSign);
+        if (near) { const a = Math.random() * 6.283, m = (0.25 + Math.random()) * THREE.MathUtils.lerp(30, 7, this.detect); p.x += Math.cos(a) * m * 0.5; p.z += Math.sin(a) * m; p.y = g.world.getHeight(p.x, p.z) + 1; }
         const d = p.clone().sub(this.eyePos()).normalize();
         this.targetYaw = Math.atan2(-d.x, -d.z);
         this.targetPitch = Math.asin(THREE.MathUtils.clamp(d.y, -1, 1)) + (Math.random() - 0.5) * 0.05;
@@ -102,17 +106,15 @@ export class Bot {
 
       // Detection accumulates when the player is near the scan direction with LOS.
       if (this.hasLOS) {
-        let angDiff = Math.abs(this.angleDelta(this.yaw, wantYaw));
-        const cone = 0.5; // ~28 degrees
-        if (angDiff < cone) {
-          const coneFactor = 1 - angDiff / cone;
+        const off = Math.hypot(this.angleDelta(this.yaw, wantYaw), this.pitch - wantPitch);
+        if (this.scoped && off < NOTICE) {
+          const near = (1 - off / NOTICE) ** 2;
           const distFactor = THREE.MathUtils.clamp(1 - dist / 750, 0.15, 1);
-          const exposeFactor = 0.4 + 0.6 * Math.min(g.playerExposure / 5, 1);
-          const glintFactor = g.playerGlinting ? 2.2 : (g.playerScoped ? 1.3 : 1);
-          this.detect += cfg.rate * dt * 0.09 * coneFactor * distFactor * exposeFactor * glintFactor;
+          const exposeFactor = 0.5 + 0.5 * Math.min(g.playerExposure / 5, 1);
+          this.detect += cfg.rate * dt * near * distFactor * exposeFactor * (1 + 1.4 * g.playerGlint);
         }
       } else {
-        this.detect = Math.max(0, this.detect - dt * 0.015);
+        this.detect = Math.max(0, this.detect - dt * 0.01);
       }
 
       if (this.detect >= 1) {
@@ -141,8 +143,8 @@ export class Bot {
     const distPenalty = THREE.MathUtils.clamp(1 - (dist - 150) / 900, 0.55, 1);
     const hit = Math.random() < acc * distPenalty;
     this.shotsFired++;
-    this.boltTimer = 3.4;
-    this.aimTimer = 0.4 + Math.random() * 0.5;
+    this.boltTimer = 3.8;
+    this.aimTimer = 0.4 + Math.random() * 0.9;
     this.game.enemyFired(hit);
   }
 
@@ -152,7 +154,7 @@ export class Bot {
     if (missed && this.state === 'scanning') {
       this.detect = 1;
       this.state = 'aiming';
-      this.aimTimer = this.cfg.aimTime * (0.7 + Math.random() * 0.5);
+      this.aimTimer = this.cfg.react * (0.85 + Math.random() * 0.4);
     }
   }
 
