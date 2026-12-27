@@ -68,7 +68,7 @@
   <div class="card"><h1>Settings</h1>
     <div><h2>Graphics</h2><div class="seg" id="segGfx"></div><p id="gfxNote"></p></div>
     <label class="slide">Volume<input data-set="volume" type="range" min="0" max="1" step="0.05"></label>
-    <label class="slide">Menu music<input data-set="music" type="range" min="0" max="1" step="0.05"></label>
+    <label class="slide">Music<input data-set="music" type="range" min="0" max="1" step="0.05"></label>
     <label class="slide">Look speed<input data-set="look" type="range" min="0.2" max="2" step="0.05"></label>
     <button id="btnSettingsDone" class="go">Done</button></div>
 </div>
@@ -127,9 +127,15 @@
     <label class="slide">Volume<input id="setVol" data-set="volume" type="range" min="0" max="1" step="0.05"></label>
     <button id="btnResume" class="go">Resume</button><button id="btnQuit" class="alt">Quit to menu</button></div>
 </div>
-<div id="matchEnd" class="overlay veil hidden">
-  <div class="card"><h1 id="matchResult">Victory</h1><div id="matchScore"></div><p id="matchStats"></p>
-    <button id="btnRematch" class="go">Rematch</button><button id="btnMenu" class="alt">Main menu</button><p id="rematchStatus" role="status"></p></div>
+<div id="matchEnd" class="overlay hidden">
+  <i id="endFlash" aria-hidden="true"></i>
+  <div id="endBox">
+    <h1 id="matchResult" aria-live="polite"></h1>
+    <div id="endScore"><span id="endMe"></span><div id="endRounds" aria-hidden="true"></div><span id="endFoe"></span></div>
+    <dl id="endStats"></dl>
+    <div id="endButtons"><button id="btnRematch" class="go">Rematch</button><button id="btnMenu" class="alt">Main menu</button></div>
+    <p id="rematchStatus" role="status"></p>
+  </div>
 </div>
 
 <script type="importmap">{ "imports": { "three": "./lib/three.module.js" } }</script>

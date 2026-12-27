@@ -18,10 +18,27 @@ export function coverRating(n, min) {
   return ['Wide open', 'Most of the far side can see you.', '#f0a35c'];
 }
 
+// The match-end lettering. Everything lands on a beat; the numbers roll up.
+export function showEnd({ won, me, foe, name, stats }) {
+  const calm = matchMedia('(prefers-reduced-motion: reduce)').matches, word = won ? 'Victory' : 'Defeat', box = $('matchEnd');
+  $('matchResult').setAttribute('aria-label', word);
+  $('matchResult').innerHTML = [...word].map((c, i) => `<span aria-hidden="true" style="--i:${i}">${c}</span>`).join('');
+  $('endMe').innerHTML = `<b>${me}</b>You`; $('endFoe').innerHTML = `<b>${foe}</b>`; $('endFoe').append(name);
+  $('endRounds').innerHTML = stats.rounds.slice(-14).map((r, i) => `<i class="${r}" style="--i:${i}"></i>`).join('');
+  const rows = [['Longest shot', stats.longest, ' m'], ['Fastest kill', Number.isFinite(stats.fastest) ? Math.max(1, Math.round(stats.fastest)) : 0, ' s'], ['Shots on target', stats.hits, ` of ${stats.shots}`]].filter(([, n], i) => i === 2 ? stats.shots : n);
+  $('endStats').innerHTML = rows.map(([label], i) => `<div style="--i:${i}"><dt>${label}</dt><dd></dd></div>`).join('');
+  const cells = [...$('endStats').querySelectorAll('dd')], t0 = performance.now();
+  const roll = () => {
+    let busy = false; cells.forEach((el, i) => { const k = calm ? 1 : Math.min(1, Math.max(0, (performance.now() - t0 - (won ? 3000 : 1700) - i * 160) / 800)); if (k < 1) busy = true; el.textContent = Math.round(rows[i][1] * (1 - (1 - k) ** 3)) + rows[i][2]; });
+    if (busy && !box.classList.contains('hidden')) requestAnimationFrame(roll);
+  };
+  box.className = 'overlay ' + (won ? 'win' : 'lose'); roll();
+}
+
 export class Hud {
   constructor({ scoreToWin, foe, rifle }) {
     this.max = scoreToWin; this.last = {};
-    $('foeName').textContent = foe;
+    this.foe = foe; $('foeName').textContent = foe;
     $('rifleName').textContent = rifle.toLowerCase();
     this.cx = $('compass').getContext('2d');
     $('hud').classList.remove('hidden');

@@ -5,7 +5,7 @@ import * as THREE from 'three';
 import { buildWorld } from './world.js';
 import { buildSoldier, buildGun, POSE_HEIGHTS, GUNS, CHAR_COLORS, charById } from './soldier.js';
 import { riggedReady, buildRigged, gunsReady, buildRealGun, loadCharacter, loadGun } from './rigged.js';
-import { Hud, isTouch, bindTouch, touchPhase, touchState } from './hud.js';
+import { Hud, isTouch, bindTouch, touchPhase, touchState, showEnd } from './hud.js';
 import { settings } from './settings.js';
 import { Bot } from './bot.js';
 import { LOW } from './quality.js';
@@ -14,6 +14,7 @@ import { addRim } from './prop-kit.js';
 import * as sfx from './audio.js';
 import { Ragdoll } from './ragdoll.js';
 import { KillCam, ROUND_BULLET_TIME, BULLET_TIME } from './killcam.js';
+import { EndScene, findStage } from './endscene.js';
 
 const HIDE_TIME = 30;
 const SNIPE_TIME = 150; // stalemate cap — if nobody scores, the round is a draw
@@ -181,7 +182,7 @@ export class Game {
 
     this.bindInput();
     this.hud = new Hud({ scoreToWin: this.scoreToWin, foe: opts.mode === 'bot' ? 'Bot' : 'Friend', rifle: GUNS.find((g) => g.id === this.myGun)?.name || 'Rifle' });
-    this.stats = { shots: 0, hits: 0 };
+    this.clearStats();
     this.stick = null; // analog movement from the touch stick
     if (isTouch) bindTouch(this, this.renderer.domElement);
 
@@ -419,7 +420,8 @@ export class Game {
       this.botLockT = this.bot.hideDelay;
     }
 
-    this.teamGroup.visible = true;
+    this.teamGroup.visible = true; this.stageJob = this.stage = null;
+    sfx.mood(0.6);
     this.banner(`Round ${this.round}`, 'Find a spot with a view of the far side', 2.6);
     this.updateScoreHUD();
   }
@@ -583,13 +585,15 @@ export class Game {
     this.enemy.group.position.copy(this.enemy.pos);
     this.enemy.group.updateMatrixWorld(true);
     this.foeGlint = 0;
-    sfx.tick(true);
+    sfx.tick(true); sfx.mood(1);
     this.banner('Hunt', 'Find them before they find you', 2.2);
   }
 
   endRound(iWon, hitPoint = null) {
     if (this.phase === 'roundEnd' || this.phase === 'matchEnd') return;
     this.phase = 'roundEnd';
+    const took = SNIPE_TIME - this.phaseT; this.stats.rounds.push(iWon === 'draw' ? 'draw' : iWon ? 'won' : 'lost');
+    if (iWon === true) this.stats.fastest = Math.min(this.stats.fastest, took);
     if (this.glint) this.glint.visible = false;
     this.phaseT = ROUND_END_TIME;
     this.roundResult = iWon;
@@ -607,7 +611,11 @@ export class Game {
   // valley with the bullet, and into whoever it found.
   showKill(iWon, hitPoint = null) {
     const last = Math.max(this.score.me, this.score.foe) >= this.scoreToWin, foe = this.enemy, metres = Math.round(this.me.feet.distanceTo(foe.pos));
+    if (iWon) this.stats.longest = Math.max(this.stats.longest, metres);
+    sfx.mood(0.25);
     this.endCine();
+    if (last) sfx.cue(iWon ? 'victory' : 'menu');
+    if (last && riggedReady()) this.stageJob = findStage(this.world, (iWon ? this.me.feet : foe.pos).clone(), iWon ? this.sideSign : -this.sideSign);
     const me = { feet: this.me.feet.clone(), pose: this.myPose, rig: this.myRig }, them = { feet: foe.pos.clone(), pose: foe.pose, rig: foe.rig };
     if (!iWon) { // turn them to face the shot they just took
       foe.yaw = Math.atan2(foe.pos.x - this.me.feet.x, foe.pos.z - this.me.feet.z);
@@ -645,16 +653,28 @@ export class Game {
   endCine() { this.rag?.dispose(); this.rag = null; if (!this.cine) return; this.cine.dispose(); this.cine = null; this.fovCurrent = BASE_FOV; }
   skipCine() { if (this.cine && !this.net && this.phase === 'roundEnd' && this.cine.t > 0.8) this.phaseT = 0; } // a friend is watching theirs too
 
+  clearStats() { this.stats = { shots: 0, hits: 0, longest: 0, fastest: Infinity, rounds: [] }; }
+
+  // Look for somewhere to stand the winner, a few milliseconds a frame.
+  setStage(budget) {
+    if (!this.stageJob) return;
+    const end = performance.now() + budget;
+    do { const r = this.stageJob.next(); if (r.done) { this.stage = r.value; this.stageJob = null; } } while (this.stageJob && performance.now() < end);
+  }
+
   endMatch() {
     this.phase = 'matchEnd';
     const won = this.score.me > this.score.foe;
-    $('matchResult').textContent = won ? 'Victory' : 'Defeat';
-    $('matchEnd').firstElementChild.className = 'card ' + (won ? 'win' : 'lose');
-    $('matchScore').textContent = `${this.score.me} to ${this.score.foe}`;
-    const { shots, hits } = this.stats;
-    $('matchStats').textContent = shots ? `${hits} of ${shots} shots on target` : 'You never fired a shot';
+    this.setStage(250);
+    if (this.stageJob) { this.stageJob = null; this.stage = { feet: (won ? this.me.feet : this.enemy.pos).clone(), facing: Math.atan2(won ? this.sideSign : -this.sideSign, 0) }; }
+    if (this.stage) {
+      this.endCine(); this.enemy.group.visible = false; $('bannerBox').classList.remove('on');
+      this.cine = new EndScene(this, { won, stage: this.stage, gun: won ? this.myGun : this.enemy.gun, color: won ? this.myColor : this.enemy.color });
+      this.world.sun.shadow.needsUpdate = true;
+    }
+    sfx.mood(1); sfx.music(won ? 'victory' : 'menu');
+    showEnd({ won, me: this.score.me, foe: this.score.foe, name: this.hud.foe, stats: this.stats });
     $('rematchStatus').textContent = '';
-    $('matchEnd').classList.remove('hidden');
     document.exitPointerLock?.();
     $('btnRematch').onclick = () => {
       this.rematchMe = true;
@@ -672,9 +692,10 @@ export class Game {
     this.rematchMe = false;
     this.rematchFoe = false;
     this.score.me = 0; this.score.foe = 0;
-    this.stats = { shots: 0, hits: 0 };
+    this.clearStats();
     this.round = 0;
     $('matchEnd').classList.add('hidden');
+    sfx.music('match');
     this.startRound();
     this.requestLock();
   }
@@ -959,14 +980,15 @@ export class Game {
         }
         break;
     }
+    this.setStage(3);
     this.cine?.update(dt);
     if (this.teamGroup.visible) {
       this.stormMat.uniforms.uT.value += dt;
       this.stormMat.uniforms.uMe.value.copy(this.me.feet);
     }
     this.rag?.update(dt);
-    if (this.enemy.rig && !this.enemy.rig.limp && this.phase !== 'hide') this.enemy.rig.update(dt);
-    if (this.myRig && !this.myRig.limp && (this.thirdPerson || this.cine)) { // nobody sees it otherwise
+    if (this.enemy.rig && !this.enemy.rig.limp && this.phase !== 'hide' && this.phase !== 'matchEnd') this.enemy.rig.update(dt);
+    if (this.myRig && !this.myRig.limp && (this.thirdPerson || (this.cine && !this.cine.stagedAlone))) { // nobody sees it otherwise
       if (this.myRig.pose !== this.myPose) this.myRig.setPose(this.myPose);
       this.myRig.group.position.copy(this.me.feet);
       this.orientRig(this.myRig.group, this.me.feet, this.me.yaw, this.myPose);
@@ -1180,7 +1202,7 @@ export class Game {
       swayYaw = (Math.sin(t * 1.1) * 0.0016 + Math.sin(t * 2.3) * 0.0008) * swayScale;
       swayPitch = (Math.cos(t * 0.9) * 0.0013 + Math.sin(t * 1.9) * 0.0007) * swayScale;
     }
-    if (this.myRig) this.myRig.group.visible = third || !!this.cine;
+    if (this.myRig) this.myRig.group.visible = third || (!!this.cine && !this.cine.stagedAlone);
     if (this.cine) {
       this.cine.frame(this.camera);
       this.fovCurrent = this.camera.fov = this.cine.fov; this.camera.updateProjectionMatrix();

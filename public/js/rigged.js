@@ -178,9 +178,14 @@ export function buildRigged(pose = 'stand', gunId = 'ghillie', charId = 'ghillie
     current: null,
     clip: '',
     hold: grip,
+    nod: 0,
 
     // Advance the clips, then put the hands back on the rifle.
-    update(dt) { mixer.update(dt); grip?.update(dt, this.clip); },
+    update(dt) {
+      mixer.update(dt); const head = grip?.bones.Head;
+      if (head && this.nod) { wrapper.updateMatrixWorld(true); grip.spin(head, new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0).applyQuaternion(wrapper.quaternion), -this.nod)); } // chin down
+      grip?.update(dt, this.clip);
+    },
 
     play(name, { loop = true, fade = 0.25, hold = false } = {}) {
       const next = actions[name];

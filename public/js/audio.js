@@ -10,7 +10,7 @@ const FILES = ['shot1', 'shot2', 'shotTail', 'far1', 'far2', 'far3', 'bolt', 'cr
   'wind', 'river', 'birds', 'forest'];
 const SOUND_SPEED = 340;
 const buf = {};
-let ctx = null, master, dry, echo, bed, bedNodes = [], loading = null, lastPick = {};
+let ctx = null, master, dry, duck, echo, bed, bedNodes = [], loading = null, lastPick = {};
 
 function ac() {
   if (ctx) return ctx;
@@ -22,6 +22,7 @@ function ac() {
   dry = ctx.createGain(); bed = ctx.createGain(); const bedLevel = ctx.createGain(); bedLevel.gain.value = 0.42; echo = ctx.createConvolver();
   const wet = ctx.createGain(); wet.gain.value = 0.5;
   dry.connect(limiter); bed.connect(bedLevel).connect(limiter); echo.connect(wet).connect(limiter); limiter.connect(master).connect(ctx.destination);
+  duck = ctx.createGain(); duck.connect(dry); // music steps back for a shot
   setSpace('canyon');
   const wake = () => { if (ctx.state !== 'running') ctx.resume(); };
   for (const e of ['pointerup', 'touchend', 'click', 'keydown']) document.addEventListener(e, wake, { passive: true }); // browsers only start sound from a tap
@@ -90,7 +91,7 @@ export function shot() {
   play('shotTail', { gain: 1.1, delay: 0.05, vary: 0.03 });
   after = [play('bolt', { gain: 0.36, delay: 0.75, vary: 0.02 }), play('casing', { gain: 0.16, delay: 1.35, vary: 0.08 })];
   if (!ctx) return; // the valley goes quiet for a moment after a shot
-  const g = bed.gain, t = ctx.currentTime; g.cancelScheduledValues(t); g.setTargetAtTime(0.15, t, 0.02); g.setTargetAtTime(1, t + 0.7, 0.8);
+  const t = ctx.currentTime; for (const [g, low] of [[bed.gain, 0.15], [duck.gain, 0.3]]) { g.cancelScheduledValues(t); g.setTargetAtTime(low, t, 0.02); g.setTargetAtTime(1, t + 0.7, 0.8); }
 }
 
 // Where your bullet landed. It takes time to fly there and for the sound to return.
@@ -141,25 +142,34 @@ export function heartbeat(level) { play('heart', { gain: 0.25 + level * 0.75 });
 export function scope(up) { play(up ? 'scopeUp' : 'scopeDown', { gain: 0.45 }); }
 export function zoom() { play('zoom', { gain: 0.35 }); }
 export function lockIn() { play('lock', { gain: 0.5 }); }
-// The menu's low drone. Fades in on the first tap (browsers allow no sooner),
-// out as a match loads. The file carries half a second of padding either side.
-let tune = null, tuneWanted = false;
-const tuneLevel = () => settings.music * 0.55;
-export async function music(on) {
-  tuneWanted = on; const c = ac();
-  if (!on) {
-    if (tune) { const { src, g } = tune; g.gain.cancelScheduledValues(c.currentTime); g.gain.setTargetAtTime(0, c.currentTime, 0.7); src.stop(c.currentTime + 4); }
-    tune = null; buf.menuDrone = null; return; // half a minute of memory back for the match
-  }
-  if (tune) return;
-  try { buf.menuDrone ||= await c.decodeAudioData(await (await fetch('./assets/sfx/menuDrone.mp3')).arrayBuffer()); } catch (e) { return; }
-  if (!tuneWanted || tune) return;
-  const src = c.createBufferSource(), g = c.createGain(); src.buffer = buf.menuDrone; src.loop = true; src.loopStart = 0.5; src.loopEnd = 72.5;
-  g.gain.value = 0; src.connect(g).connect(dry); src.start(0, 0.5); tune = { src, g };
-  const rise = () => { if (tune?.src === src) g.gain.setTargetAtTime(tuneLevel(), c.currentTime, 1.6); };
+// Music: a low drone in the menu, slow suspense under the match, a march for the
+// winner. One piece at a time, cross-faded; only the current one stays decoded.
+// Loops carry half a second of padding either side. Sound starts on the first tap.
+const TUNES = { menu: { file: 'menuDrone', level: 0.55, loop: [0.5, 72.5] }, match: { file: 'matchTension', level: 0.62, loop: [0.5, 117.832] }, victory: { file: 'victory', level: 0.5 } };
+let tune = null, tuneWanted = null, moodNow = 1;
+const tuneLevel = () => settings.music * (tune ? tune.level : 0) * (tune?.name === 'match' ? moodNow : 1);
+const fade = (to, time) => { if (!tune) return; const g = tune.g.gain, t = ctx.currentTime; g.cancelScheduledValues(t); g.setTargetAtTime(to, t, time); };
+let early = null;
+const decode = async (name) => { try { return await ac().decodeAudioData(await (await fetch(`./assets/sfx/${TUNES[name].file}.mp3`)).arrayBuffer()); } catch (e) { return null; } };
+export function cue(name) { early = { name, b: decode(name) }; } // ready to start on the instant
+export async function music(name) {
+  if (tuneWanted === name) return;
+  tuneWanted = name; const c = ac();
+  if (tune) { fade(0, 0.6); tune.src.stop(c.currentTime + 4); tune = null; }
+  const T = TUNES[name]; if (!T) return;
+  const b = await (early?.name === name ? early.b : decode(name)); early = null; if (!b) return;
+  if (tuneWanted !== name) return;
+  const src = c.createBufferSource(), g = c.createGain(); src.buffer = b;
+  if (T.loop) { src.loop = true; [src.loopStart, src.loopEnd] = T.loop; }
+  g.gain.value = 0; src.connect(g).connect(duck); src.start(0, T.loop ? 0.5 : 0); tune = { src, g, name, level: T.level };
+  const rise = () => { if (tune?.src === src) fade(tuneLevel(), T.loop ? 1.6 : 0.01); };
   if (c.state === 'running') rise(); else c.addEventListener('statechange', function up() { if (c.state === 'running') { c.removeEventListener('statechange', up); rise(); } });
 }
-export function setMusic() { if (tune) tune.g.gain.setTargetAtTime(tuneLevel(), ctx.currentTime, 0.1); }
+export function setMusic() { fade(tuneLevel(), 0.1); }
+// How much the match music presses: low while hiding, full in the hunt, nearly out for the kill.
+export function mood(v) { if (moodNow === v) return; moodNow = v; if (tune?.name === 'match') fade(tuneLevel(), v < 0.5 ? 0.3 : 1.5); }
+export function flare(at) { play('far1', { gain: 0.16, rate: 1.7, at, delay: 0.1, lowpass: 2600, wet: 0.5 }); }
+export function flareBurst(at) { play('far2', { gain: 0.3, rate: 1.25, at, delay: 0.12, lowpass: 3200, wet: 0.8 }); }
 export function click() { play('click', { gain: 0.3 }); }
 export function tick(last) { play('zoom', { gain: last ? 0.8 : 0.5, rate: last ? 0.7 : 0.9, wet: last ? 0.4 : 0 }); }
 

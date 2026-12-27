@@ -15,3 +15,6 @@ Heartbeat Sounds                           https://opengameart.org/content/heart
 
 Menu music (built by tools/build-music.py):
 dark ambient drone - Tsorthan Grove        https://opengameart.org/content/dark-ambient-drone
+Match and victory music (built by tools/build-match-music.py):
+Insistent: background loop - yd            https://opengameart.org/content/insistent-background-loop
+Victory theme for RPG - cynicmusic         https://opengameart.org/content/victory-theme-for-rpg

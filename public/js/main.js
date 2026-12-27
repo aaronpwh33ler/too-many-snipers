@@ -94,16 +94,20 @@ const pvRenderer = new THREE.WebGLRenderer({ canvas: previewCanvas, antialias: t
 pvRenderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
 const pvScene = new THREE.Scene();
 const pvCamera = new THREE.PerspectiveCamera(32, 1, 0.1, 20);
-pvScene.add(new THREE.HemisphereLight(0xc4d4ec, 0x3c3a28, 1));
-const pvSun = new THREE.DirectionalLight(0xffe2b8, 2.7);
-pvSun.position.set(-3, 3.4, 4);
-const pvRim = new THREE.DirectionalLight(0xffa64d, 3.4);
-pvRim.position.set(4, 3, -4);
+pvScene.add(new THREE.HemisphereLight(0xdfe4ea, 0x6a604e, 1.25));
+const pvSun = new THREE.DirectionalLight(0xf6ecdc, 1.5); // broad and soft: the faces don't like hard light
+pvSun.position.set(-2.4, 2.6, 5);
+const pvRim = new THREE.DirectionalLight(0xffb568, 4.2); // low sun behind them
+pvRim.position.set(3.4, 3.4, -4.4);
 pvScene.add(pvRim);
 pvScene.add(pvSun);
 const pvHolder = new THREE.Group();
 pvHolder.rotation.y = Math.PI; // start facing the camera
 pvScene.add(pvHolder);
+{ // the ground under their boots
+  const c = document.createElement('canvas'), x = c.getContext('2d'); c.width = c.height = 128; const k = x.createRadialGradient(64, 64, 4, 64, 64, 62); k.addColorStop(0, 'rgba(4,5,3,.85)'); k.addColorStop(0.45, 'rgba(4,5,3,.5)'); k.addColorStop(1, 'rgba(4,5,3,0)'); x.fillStyle = k; x.fillRect(0, 0, 128, 128);
+  const m = new THREE.Mesh(new THREE.PlaneGeometry(1.9, 1.3).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(c), transparent: true, depthWrite: false })); m.position.set(0.05, 0.005, 0); pvScene.add(m);
+}
 const ticks = (id, n, k) => { $(id).innerHTML = Array.from({ length: n }, (_, i) => `<i class="${i === k ? 'on' : ''}"></i>`).join(''); };
 let pvRig = null, pvTicket = 0;
 async function refreshPreview() {
@@ -122,7 +126,7 @@ async function refreshPreview() {
     const charId = CHAR_COLORS[charIdx].id;
     const displayClip = riggedHasClip(charId, 'menu_idle') ? 'menu_idle' : null;
     pvRig = buildRigged('stand', GUNS[gunIdx].id, charId, { displayClip });
-    addRim(pvRig.group, 0xffc987, 0.9);
+    pvRig.nod = 0.13; addRim(pvRig.group, 0xffc987, 0.9);
     pvHolder.add(pvRig.group);
   } else {
     const { group } = buildSoldier(CHAR_COLORS[charIdx].color, 'stand', GUNS[gunIdx].id);
@@ -158,9 +162,9 @@ function previewLoop() {
     pvW = w; pvH = h;
     pvRenderer.setSize(w, h, false);
     pvCamera.aspect = w / h;
-    // Close and from a little below, like a poster; upright phones step back.
+    // The whole figure, standing in the valley rather than in your face.
     const tall = w / h < 0.95; pvCamera.fov = 26;
-    pvBase.set(0, tall ? 1.18 : 1.12, tall ? 5.1 : 4.05); pvLook.set(0, tall ? 0.92 : 1.13, 0);
+    pvBase.set(0, tall ? 1.1 : 1, tall ? 6.6 : 5.9); pvLook.set(0, tall ? 0.72 : 0.78, 0);
     pvCamera.updateProjectionMatrix();
   }
   pvTurn.x += (pvTurn.tx - pvTurn.x) * Math.min(1, dt * 3); pvTurn.y += (pvTurn.ty - pvTurn.y) * Math.min(1, dt * 3);
@@ -183,7 +187,7 @@ window.addEventListener('keydown', (e) => {
   else if (e.key === 'ArrowRight') stepChar(1);
 });
 previewLoop();
-sfx.music(true);
+sfx.music('menu');
 refreshPreview().then(() => { sfx.preload(); preloadPropModels(); preloadTerrainTextures(); }); // warm the match assets behind the menu
 
 const TIPS = [
@@ -202,7 +206,7 @@ async function startGame(opts) {
   // Hold the other player's messages until the match exists to receive them.
   const early = [];
   if (opts.net) opts.net.onMessage = (d) => early.push(d);
-  $('menu').classList.add('hidden'); sfx.music(false);
+  $('menu').classList.add('hidden'); sfx.music('match');
   $('loadArt').style.backgroundImage = art(id);
   $('loadName').textContent = opts.level?.name || STOCK[id];
   $('loadTip').textContent = TIPS[(Math.random() * TIPS.length) | 0];
