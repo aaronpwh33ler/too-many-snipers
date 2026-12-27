@@ -1,4 +1,5 @@
 // In-match interface: score, compass, cover meter, scope, and touch controls.
+import { pad, padHint } from './pad.js';
 const $ = (id) => document.getElementById(id);
 export const isTouch = matchMedia('(pointer: coarse)').matches;
 if (isTouch) document.body.classList.add('touch');
@@ -68,7 +69,7 @@ export class Hud {
     const t = Math.max(0, Math.ceil(seconds));
     this.set('timer', 'text', name === 'Round over' ? '–' : t < 60 ? String(t) : `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`);
     $('clock').classList.toggle('urgent', t <= 10 && (name === 'Hide' || name === 'Hunt'));
-    this.set('hint', 'html', HINTS[hints] || '');
+    this.set('hint', 'html', (pad.active && hints ? padHint(hints === 'hide') : HINTS[hints]) || '');
   }
 
   // `pair`: once a friend is locked in, whether you two can see each other.

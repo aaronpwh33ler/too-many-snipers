@@ -223,3 +223,13 @@ body.touch #scope { --sr: 48.5vmin; }
 @media (max-height: 600px) and (orientation: portrait) { #play { gap: 9px; } #setup { gap: 8px; } .mapinfo b { font-size: 32px; } .mapcard { aspect-ratio: 2; } .opt { height: 40px; } #play .go { height: 50px; } #previewCanvas { height: 50%; } }
 @media (max-width: 400px) and (orientation: portrait) { #touch { --s: 70px; --m: 94px; } }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
+
+/* ---------------- Controller ---------------- */
+body.pad { cursor: none; } body.pad button, body.pad input { cursor: none; }
+body.pad .overlay :is(button, input):focus { outline: 3px solid var(--brass-hi); outline-offset: 3px; }
+body.pad #touch, body.pad .touch-only { display: none !important; } body.pad.touch #hint.key-only { display: flex !important; }
+.padset .opt { display: flex; justify-content: space-between; align-items: center; font-size: 17px; color: var(--dust); }
+#padBar { display: none; position: absolute; left: 50%; bottom: 10px; transform: translateX(-50%); gap: 18px; font-size: 15px; color: var(--dust); white-space: nowrap; } body.pad #padBar { display: flex; }
+#padBar kbd { display: inline-block; min-width: 24px; padding: 0 6px 1px; margin-right: 5px; border-radius: 3px; text-align: center; font: 600 13px/1.4 var(--face); color: var(--ink); background: var(--bone); } #padBar em { font-style: normal; color: var(--brass-hi); }
+@media (max-height: 500px) { #padBar { left: 22px; top: 12px; bottom: auto; transform: none; gap: 12px; font-size: 13px; } }
+@media (max-width: 760px) { body.pad #padBar { display: none; } }

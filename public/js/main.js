@@ -11,6 +11,7 @@ import { quality, setQuality } from './quality.js';
 import { settings, saveSetting } from './settings.js';
 import { isTouch } from './hud.js';
 import * as sfx from './audio.js';
+import { startPad } from './pad.js';
 import { addRim } from './prop-kit.js';
 import { preloadPropModels } from './props-catalog.js';
 import { preloadTerrainTextures } from './terrain-textures.js';
@@ -45,6 +46,8 @@ segmented('segDiff', [['easy', 'Easy'], ['normal', 'Normal'], ['hard', 'Hard']],
 segmented('segGfx', [['fast', 'Fast'], ['high', 'High']], quality, setQuality);
 const gfxNote = () => { $('gfxNote').textContent = quality() === 'high' ? 'Best looks. Needs a strong phone or computer.' : 'Smoothest. Best for most phones.'; };
 gfxNote(); $('segGfx').addEventListener('click', gfxNote);
+segmented('segInvert', [['0', 'Normal'], ['1', 'Inverted']], () => String(settings.invert), (v) => saveSetting('invert', +v));
+segmented('segRumble', [['1', 'On'], ['0', 'Off']], () => String(settings.rumble), (v) => saveSetting('rumble', +v));
 const sliders = document.querySelectorAll('[data-set]');
 for (const el of sliders) {
   const k = el.dataset.set; el.value = settings[k];
@@ -197,6 +200,7 @@ const TIPS = [
   'Missing gives you away. The muzzle flash is visible across the valley.',
   'A faint wink means their scope is sweeping past. A steady star means it is on you.',
   'Your scope glints too, brighter the closer you aim to them. Lower it to go dark.',
+  'Playing with a controller? Pull the left trigger to scope, the right one to fire.',
   'No mouse? Hold Shift to scope, press Space to fire, W and S to zoom.',
 ];
 async function startGame(opts) {
@@ -358,3 +362,4 @@ $('joinForm').onsubmit = async (e) => {
 // Match-end / pause overlays return to the menu.
 $('btnMenu').onclick = () => location.reload();
 $('btnQuit').onclick = () => location.reload();
+startPad({ getGame: () => game, silent: sfx.isSilent });

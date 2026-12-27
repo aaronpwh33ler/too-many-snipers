@@ -7,6 +7,7 @@ import { buildSoldier, buildGun, POSE_HEIGHTS, GUNS, CHAR_COLORS, charById } fro
 import { riggedReady, buildRigged, gunsReady, buildRealGun, loadCharacter, loadGun } from './rigged.js';
 import { Hud, isTouch, bindTouch, touchPhase, touchState, showEnd } from './hud.js';
 import { settings } from './settings.js';
+import { pad, rumble } from './pad.js';
 import { Bot } from './bot.js';
 import { LOW } from './quality.js';
 import { Post } from './post.js';
@@ -311,8 +312,9 @@ export class Game {
       this.post?.resize();
     };
     this.onLockChange = () => {
-      if (isTouch || this.destroyed) return;
+      if (isTouch || this.destroyed || (pad.active && !this.wasLocked)) return;
       const locked = document.pointerLockElement === this.renderer.domElement;
+      this.wasLocked = locked;
       if (!locked) { this.keys = {}; this.lowerScope(); } // key-ups are lost while unfocused
       this.setPaused(!locked && this.phase !== 'matchEnd');
     };
@@ -330,7 +332,7 @@ export class Game {
   }
 
   requestLock(retry = true) {
-    if (isTouch) { this.setPaused(false); return; }
+    if (isTouch || pad.active) { this.setPaused(false); return; } // a controller needs no captured mouse
     // Rejects if the browser wants a fresh click first; the pause card asks for one.
     // It also refuses for about a second after Esc, so try once more by itself.
     this.renderer.domElement.requestPointerLock()?.catch?.(() => {
@@ -355,8 +357,8 @@ export class Game {
   // ---- The rifle. Everything works without a mouse: Shift or C to scope,
   // Space to fire, F to steady, W/S to zoom. If the scope is already up,
   // Shift holds your breath instead, as mouse players expect.
-  get scopeHeld() { return !!(this.scopeMouse || this.scopeOn || this.shiftFor === 'scope'); }
-  get steadyHeld() { return !!(this.keys.KeyF || this.shiftFor === 'breath'); }
+  get scopeHeld() { return !!(this.scopeMouse || this.scopeOn || this.padScope || this.shiftFor === 'scope'); }
+  get steadyHeld() { return !!(this.keys.KeyF || this.padSteady || this.shiftFor === 'breath'); }
   lowerScope() { this.scopeMouse = this.scopeOn = false; this.shiftFor = null; }
   zoomBy(n) { this.zoomIdx = THREE.MathUtils.clamp(this.zoomIdx + n, 0, ZOOM_FOVS.length - 1); }
   rifleKey(code) {
@@ -715,7 +717,7 @@ export class Game {
     this.boltTimer = BOLT_TIME;
     if (this.myRig) this.myRig.fire();
     sfx.shot();
-    if (isTouch) navigator.vibrate?.(45);
+    if (isTouch) navigator.vibrate?.(45); rumble(170, 1, 0.6);
 
     const dir = new THREE.Vector3();
     this.camera.getWorldDirection(dir);
@@ -784,7 +786,7 @@ export class Game {
     this.spawnSprite(this.glintTexture, muzzlePos, 3.2, 0.12); // muzzle flash gives them away
     if (hit && this.score.foe + 1 >= this.scoreToWin) sfx.shot(false); // the camera is about to be right beside it
     else sfx.enemyShot(muzzlePos, muzzlePos.distanceTo(this.camera.position), hit);
-    if (hit && isTouch) navigator.vibrate?.([80, 40, 120]);
+    if (hit && isTouch) navigator.vibrate?.([80, 40, 120]); if (hit) rumble(420, 0.9, 0.9);
     if (hit) this.endRound(false, at);
   }
 
@@ -1060,7 +1062,7 @@ export class Game {
         const rise = support - f.y, step = Math.sign(rise) * Math.max(0, Math.abs(rise) - went * 1.2); // a ledge, not a slope: ease the eye up it
         this.stepOff = THREE.MathUtils.clamp(this.stepOff - step, -1.2, 1.2);
         this.me.feet.y = support;
-        if (this.keys.Space) { this.airborne = true; this.vy = 8.4; }
+        if (this.keys.Space || this.padJump) { this.airborne = true; this.vy = 8.4; }
       }
 
       if (this.phaseT <= 0) this.tryLock(true);

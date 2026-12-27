@@ -46,6 +46,7 @@ function setSpace(map) {
   echo.buffer = b;
 }
 
+export const isSilent = () => !ctx || ctx.state !== 'running';
 export function preload() {
   const c = ac();
   return loading ||= Promise.all(FILES.map(async (n) => {
