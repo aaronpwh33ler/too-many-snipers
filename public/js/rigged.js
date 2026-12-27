@@ -54,7 +54,12 @@ export function loadGun(id) {
             o.material.envMapIntensity = 0.5;
           }
         });
-        inner.traverse((o) => { if (o.isMesh) { o.material.roughness = 0.5; o.material.metalness = 0.15; } }); // oiled steel, not chalk
+        inner.traverse((o) => { if (o.isMesh) {
+          const m = o.material, painted = !!m.metalnessMap; // its own maps say what is steel and what is cloth
+          m.roughness = painted ? 1 : 0.5; m.metalness = painted ? 1 : 0.15; // otherwise oiled steel, not chalk
+          if (painted) m.envMapIntensity = 1.1; // bare metal is lit by what it reflects
+          for (const t of [m.map, m.normalMap, m.roughnessMap]) if (t) t.anisotropy = 8;
+        } });
         gunAssets[id] = inner;
       }).catch((e) => { delete gunLoads[id]; console.warn('[guns] failed to load', id, e); }));
 }

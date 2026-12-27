@@ -76,6 +76,8 @@ bundler, no npm dependencies beyond `ws`.
 | `public/js/rigged.js` | Character and rifle GLBs, fetched on demand. |
 | `public/editor/` | The map editor. |
 | `tools/pose-icons.mjs` | Renders the white stance pictures in `public/assets/ui/` from the soldier model. |
+| `tools/pack-gun.py` | Shrinks a rifle GLB's textures for the web: `in.glb public/assets/guns/sniper_<id>.glb`. |
+| `tools/reskin.py` | Puts a new unrigged character onto an existing one's skeleton and clips: `old.glb new.glb out.glb`. |
 | `tools/blender/` | Builds the pine, golden tree, log and their shared leaf sheet: `bake.py <dir> <card>` for each card, `atlas.py <dir> <nature.webp>`, `trees.py <dir>`. Needs `pip install bpy`. |
 | `public/js/soldier.js` | Low-poly character mannequin + rifle models. Pose height reference table. Gun & color catalogs. |
 | `public/js/bot.js` | The AI opponent: scan → detect → aim → fire, with difficulty presets. |
