@@ -12,6 +12,7 @@ import { LOW } from './quality.js';
 import { Post } from './post.js';
 import { addRim } from './prop-kit.js';
 import * as sfx from './audio.js';
+import { Ragdoll } from './ragdoll.js';
 import { KillCam, REVEAL_TIME, BULLET_TIME } from './killcam.js';
 
 const HIDE_TIME = 30;
@@ -58,7 +59,7 @@ export class Game {
 
     this.scene = new THREE.Scene();
 
-    this.camera = new THREE.PerspectiveCamera(BASE_FOV, window.innerWidth / window.innerHeight, 0.1, 1600);
+    this.camera = new THREE.PerspectiveCamera(BASE_FOV, window.innerWidth / window.innerHeight, 0.2, 1600);
     this.camera.rotation.order = 'YXZ';
 
     this.world = buildWorld(opts.seed, opts.map, opts.level || null);
@@ -580,7 +581,7 @@ export class Game {
     if (iWon && !last) {
       this.phaseT = this.net ? REVEAL_TIME : ROUND_END_TIME;
       sfx.confirmHit(); sfx.roundWon(); this.hud.hit();
-      foe.rig?.die();
+      this.drop(foe.rig, hitPoint || foe.pos.clone().add(new THREE.Vector3(0, 1.2, 0)), this.camera.position);
       this.banner('Target down', `${metres} metres`, 3, 'good');
       this.spawnSprite(this.markerTexture, foe.pos.clone().add(new THREE.Vector3(0, 3.2, 0)), 2.5, ROUND_END_TIME, false);
       this.updateScoreHUD();
@@ -601,7 +602,7 @@ export class Game {
     this.phaseT = BULLET_TIME;
     $('bannerBox').classList.remove('on');
     if (this.myRig) { // step out of your own eyes
-      this.myRig.setPose(this.myPose); this.myRig.mixer.update(0.6);
+      this.myRig.setPose(this.myPose); this.myRig.update(0.6);
       this.myRig.group.position.copy(this.me.feet); this.orientRig(this.myRig.group, this.me.feet, this.me.yaw, this.myPose);
       this.myRig.group.visible = true; this.myRig.group.updateMatrixWorld(true);
       if (iWon) this.myRig.fire();
@@ -614,13 +615,19 @@ export class Game {
       shooter: iWon ? me : them, victim: iWon ? them : me,
       onImpact: () => {
         sfx.finalHit(); if (iWon) sfx.roundWon(); else sfx.roundLost();
-        (iWon ? foe.rig : this.myRig)?.die();
+        this.drop(iWon ? foe.rig : this.myRig, this.cine.to, this.cine.from);
         this.updateScoreHUD();
       },
       onFall: () => this.banner(iWon ? 'Match won' : 'Match lost', `${metres} metre shot`, 3, iWon ? 'good' : 'bad'),
     });
   }
-  endCine() { if (!this.cine) return; this.cine.dispose(); this.cine = null; this.fovCurrent = BASE_FOV; }
+  // The bullet takes them off their feet.
+  drop(rig, at, from) {
+    this.rag?.dispose();
+    this.rag = Ragdoll.of(rig, this.world, at, at.clone().sub(from).normalize());
+    if (!this.rag) rig?.die(); else this.rag.onLand = () => sfx.bodyFall(this.cine ? 1 : 0.35);
+  }
+  endCine() { this.rag?.dispose(); this.rag = null; if (!this.cine) return; this.cine.dispose(); this.cine = null; this.fovCurrent = BASE_FOV; }
   skipCine() { if (this.cine && !this.net && this.phase === 'roundEnd' && this.cine.t > 0.8) this.phaseT = 0; } // a friend is watching theirs too
 
   endMatch() {
@@ -728,7 +735,8 @@ export class Game {
     }
     this.spawnTracer(muzzlePos, end);
     this.spawnSprite(this.glintTexture, muzzlePos, 3.2, 0.12); // muzzle flash gives them away
-    sfx.enemyShot(muzzlePos, muzzlePos.distanceTo(this.camera.position), hit);
+    if (hit && this.score.foe + 1 >= this.scoreToWin) sfx.shot(); // the camera is about to be right beside it
+    else sfx.enemyShot(muzzlePos, muzzlePos.distanceTo(this.camera.position), hit);
     if (hit && isTouch) navigator.vibrate?.([80, 40, 120]);
     if (hit) this.endRound(false);
   }
@@ -926,17 +934,17 @@ export class Game {
         break;
     }
     this.cine?.update(dt);
-    const slow = this.cine ? this.cine.slow : 1; // the last hit plays in slow motion
     if (this.teamGroup.visible) {
       this.stormMat.uniforms.uT.value += dt;
       this.stormMat.uniforms.uMe.value.copy(this.me.feet);
     }
-    if (this.enemy.rig && this.phase !== 'hide') this.enemy.rig.mixer.update(dt * slow);
-    if (this.myRig && (this.thirdPerson || this.cine?.kind === 'bullet')) { // nobody sees it otherwise
+    this.rag?.update(dt);
+    if (this.enemy.rig && !this.enemy.rig.limp && this.phase !== 'hide') this.enemy.rig.update(dt);
+    if (this.myRig && !this.myRig.limp && (this.thirdPerson || this.cine?.kind === 'bullet')) { // nobody sees it otherwise
       if (this.myRig.pose !== this.myPose) this.myRig.setPose(this.myPose);
       this.myRig.group.position.copy(this.me.feet);
       this.orientRig(this.myRig.group, this.me.feet, this.me.yaw, this.myPose);
-      this.myRig.mixer.update(dt * slow);
+      this.myRig.update(dt);
     }
     this.settleEye(dt);
     this.updateEffects(dt);
@@ -1107,8 +1115,11 @@ export class Game {
     const rush = calm || this.phase !== 'hide' ? 0 : Math.max(0, this.bob - 0.6) * 14; // the view opens up a touch at a sprint
     const targetFov = this.playerScoped ? ZOOM_FOVS[this.zoomIdx] : BASE_FOV + rush;
     this.fovCurrent += (targetFov - this.fovCurrent) * toward(12, dt);
-    if (Math.abs(this.camera.fov - this.fovCurrent) > 0.01) {
-      this.camera.fov = this.fovCurrent;
+    // Depth precision comes from the near plane: as far out as the rifle allows, so
+    // window frames across the valley never flicker against their walls.
+    const near = this.cine ? 0.1 : this.playerScoped && this.fovCurrent < 20 ? 1.2 : 0.2;
+    if (Math.abs(this.camera.fov - this.fovCurrent) > 0.01 || this.camera.near !== near) {
+      this.camera.fov = this.fovCurrent; this.camera.near = near;
       this.camera.updateProjectionMatrix();
     }
     const onGlass = this.playerScoped && this.fovCurrent < 20;
@@ -1168,6 +1179,7 @@ export class Game {
 
     this.world.trample[0].copy(this.me.feet);
     if (this.enemy.group.visible) this.world.trample[1].copy(this.enemy.pos); else this.world.trample[1].y = -999;
+    this.cine?.flatten(this.world.trample);
     this.world.update(dt, this.camera);
     if (!this.post) { this.renderer.render(this.scene, this.camera); return; }
     if (!this.noMirror) this.world.reflect(this.renderer, this.scene, this.camera, [this.viewGun, this.teamGroup]);

@@ -150,7 +150,7 @@ function previewLoop() {
     pvCamera.updateProjectionMatrix();
   }
   pvHolder.rotation.y = Math.PI; // face the camera, no spin
-  if (pvRig) pvRig.mixer.update(dt);
+  if (pvRig) pvRig.update(dt);
   pvRenderer.render(pvScene, pvCamera);
 }
 

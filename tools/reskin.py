@@ -57,7 +57,10 @@ pick = np.concatenate(pick).astype(int); far = 6 * np.linalg.norm(V.max(0) - V.m
 def match(p, n, k=12): # nearest new point that faces the same way
     d, i = tree.query(p, k); s = d + (np.einsum('nkj,nj->nk', Q[i], n) < .3) * far * 4; b = s.argmin(1); r = np.arange(len(p)); return i[r, b], s[r, b]
 tree = cKDTree(P); x = np.zeros(3 + 3 * len(bend))
+q0 = skinned(pose(x), np.arange(len(V)))[0]; mid = lambda a: np.array([np.median(a[:, 0]), a[:, 1].min(), np.median(a[:, 2])]); x[:3] = mid(P) - mid(q0) # stand them in the same spot first
+print('old body', q0.min(0).round(2), q0.max(0).round(2), 'new body', P.min(0).round(2), P.max(0).round(2), 'moved', x[:3].round(3), flush=True); stiff0 = stiff
 for it in range(12):
+    stiff = stiff0 * max(1, 12 * .5 ** it) # whole body first, then the limbs
     p, n = skinned(pose(x), pick); i, s = match(p, n); ok = s < far * (2 if it < 5 else 1); idx, tgt, nor = pick[ok], P[i[ok]], Q[i[ok]]
     def cost(y):
         q = skinned(pose(y), idx)[0] - tgt; return np.concatenate([np.einsum('ij,ij->i', q, nor) * 1.0, (q * .35).ravel(), y[3:] * stiff, y[:3]])

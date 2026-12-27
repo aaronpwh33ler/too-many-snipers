@@ -6,16 +6,13 @@ import * as THREE from 'three';
 import { GLTFLoader } from '../lib/GLTFLoader.js';
 import * as SkeletonUtils from '../lib/SkeletonUtils.js';
 import { buildGun } from './soldier.js';
+import { Hold } from './hold.js';
 
 // Character GLBs available in /assets — add ids here as Aaron delivers them.
 const CHARACTER_IDS = ['ghillie', 'arctic', 'cowboy', 'woodland', 'urban', 'overcast', 'desert', 'nighthawk', 'ironworks'];
 const charAssets = {}; // id -> { gltf, normScale }
 const charLoads = {};
 
-// Per-character barrel pitch tweak for the menu idle pose (radians) — pivots the
-// rifle about the grip so its nose drops into the support hand. Tuned on overcast;
-// a per-character override can be added if another idle animation needs it.
-const GUN_MENU_TWEAK = { default: 0.2 };
 const RIG_HEIGHT = 2.07;        // normalized character height (~15% over the old 1.8m)
 const RIG_HEIGHT_REF = 1.8;     // height the gun grip was originally tuned against
 const WEAPON_SCALE = RIG_HEIGHT / RIG_HEIGHT_REF; // keep rifles proportional to the character
@@ -75,7 +72,7 @@ export function buildRealGun(id) {
   const group = new THREE.Group();
   group.add(tpl.clone(true));
   const muzzle = new THREE.Object3D();
-  muzzle.position.set(0, 0.02, -GUN_LENGTH / 2 - 0.03);
+  muzzle.position.set(0, 0.065, -GUN_LENGTH / 2 - 0.03);
   group.add(muzzle);
   group.userData.muzzle = muzzle;
   return { group, muzzle };
@@ -153,65 +150,17 @@ export function buildRigged(pose = 'stand', gunId = 'ghillie', charId = 'ghillie
   }
   if (displayClip) actions[displayClip] = mixer.clipAction(findClip(displayClip));
 
-  // Rifle in the right hand + muzzle anchor for glints/tracers.
-  // The mount is COMPUTED, not hand-tuned: pose the skeleton into the aiming
-  // stance, then orient the barrel from the right palm through the left
-  // (support) hand, and seat the grip point exactly at the palm.
-  let muzzle = null;
-  let handBone = null, leftHand = null;
-  model.traverse((o) => {
-    if (o.isBone && /RightHand$/.test(o.name)) handBone = handBone || o;
-    if (o.isBone && /LeftHand$/.test(o.name)) leftHand = leftHand || o;
-  });
-  let gunGroup = null;
+  // Both hands on the rifle, whatever the body is doing: see hold.js.
+  let handBone = null;
+  model.traverse((o) => { if (o.isBone && /RightHand$/.test(o.name)) handBone = handBone || o; });
+  let muzzle = null, gunGroup = null, grip = null;
   if (handBone) {
     const gun = buildRealGun(gunId) || buildGun(gunId);
-    // Pose the skeleton into the display stance so hand positions are real
-    // before measuring — the menu idle pose holds the rifle differently than
-    // the aiming pose, so we align to whichever pose is actually shown.
-    const alignAction = actions[displayClip] || actions.stand_aim;
-    if (alignAction) { alignAction.play(); mixer.update(0.05); }
+    const first = actions[displayClip] || actions.stand_aim; // the clips also set the skeleton's scale
+    if (first) { first.play(); mixer.update(0.01); first.stop(); }
     wrapper.updateMatrixWorld(true);
-
-    const ws = new THREE.Vector3();
-    handBone.getWorldScale(ws);
-    const boneUnit = ws.x || 1;
-    // WEAPON_SCALE keeps the rifle proportional as the character height changes.
-    gun.group.scale.setScalar(WEAPON_SCALE / boneUnit);
-
-    if (leftHand) {
-      const rh = new THREE.Vector3(), lh = new THREE.Vector3();
-      handBone.getWorldPosition(rh);
-      leftHand.getWorldPosition(lh);
-      const invQ = handBone.getWorldQuaternion(new THREE.Quaternion()).invert();
-      // Barrel direction: right palm → left support hand, in right-hand space.
-      const dirLocal = lh.clone().sub(rh).normalize().applyQuaternion(invQ);
-      const upLocal = new THREE.Vector3(0, 1, 0).applyQuaternion(invQ);
-      const z = dirLocal.clone().negate();
-      const x = new THREE.Vector3().crossVectors(upLocal, z).normalize();
-      const y = new THREE.Vector3().crossVectors(z, x).normalize();
-      const baseQuat = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(x, y, z));
-      // Optional pitch tweak (menu idle pose only) — pivots the barrel about the
-      // grip so its nose drops into the left hand. Applied around the gun's X axis.
-      const tweak = displayClip ? (GUN_MENU_TWEAK[charId] ?? GUN_MENU_TWEAK.default) : 0;
-      const tweakQ = new THREE.Quaternion().setFromAxisAngle(x, tweak);
-      gun.group.quaternion.copy(baseQuat).premultiply(tweakQ);
-      // Grip point sits at the palm; recompute from the final quaternion so the
-      // tweak rotation pivots around the grip (the right hand).
-      const palmWorld = rh.clone().addScaledVector(lh.clone().sub(rh).normalize(), 0.07);
-      const palmLocal = handBone.worldToLocal(palmWorld.clone());
-      const gripInGun = new THREE.Vector3(0, 0.04, 0.16)
-        .applyQuaternion(gun.group.quaternion)
-        .multiplyScalar(WEAPON_SCALE / boneUnit);
-      gun.group.position.copy(palmLocal).sub(gripInGun);
-    } else {
-      gun.group.position.set(0.05 / boneUnit, 0.06 / boneUnit, 0.02 / boneUnit);
-      gun.group.rotation.set(-Math.PI / 2, 0, -Math.PI / 2);
-    }
-    if (alignAction) alignAction.stop();
-
+    grip = new Hold(wrapper, model, gun.group, WEAPON_SCALE);
     gun.group.traverse((o) => { o.userData.soldierRoot = wrapper; o.castShadow = true; });
-    handBone.add(gun.group);
     muzzle = gun.muzzle;
     gunGroup = gun.group;
   } else {
@@ -227,6 +176,11 @@ export function buildRigged(pose = 'stand', gunId = 'ghillie', charId = 'ghillie
     gun: gunGroup,
     pose,
     current: null,
+    clip: '',
+    hold: grip,
+
+    // Advance the clips, then put the hands back on the rifle.
+    update(dt) { mixer.update(dt); grip?.update(dt, this.clip); },
 
     play(name, { loop = true, fade = 0.25, hold = false } = {}) {
       const next = actions[name];
@@ -238,7 +192,7 @@ export function buildRigged(pose = 'stand', gunId = 'ghillie', charId = 'ghillie
         next.crossFadeFrom(this.current, fade, false);
       }
       next.play();
-      this.current = next;
+      this.current = next; this.clip = name;
     },
 
     setPose(p) {
@@ -247,9 +201,10 @@ export function buildRigged(pose = 'stand', gunId = 'ghillie', charId = 'ghillie
     },
 
     fire() {
+      grip?.fire();
       const name = `${this.pose}_fire`;
       if (!actions[name]) return;
-      this.play(name, { loop: false, fade: 0.08 });
+      this.play(name, { loop: false, fade: 0.08, hold: true }); // held, or the body flicks to its rest pose before aiming again
       const onDone = (e) => {
         if (e.action === actions[name]) {
           this.mixer.removeEventListener('finished', onDone);
@@ -266,6 +221,6 @@ export function buildRigged(pose = 'stand', gunId = 'ghillie', charId = 'ghillie
 
   if (displayClip) handle.play(displayClip, { loop: true, fade: 0 });
   else handle.setPose(pose);
-  mixer.update(0.01);
+  handle.update(0.01);
   return handle;
 }

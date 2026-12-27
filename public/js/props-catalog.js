@@ -19,6 +19,7 @@ const MODEL_KEYS = ['deadTree', 'rock', 'rockCluster', 'crates', 'barrel', 'plat
 // Trees and logs built in Blender (tools/blender): leaf cards that share one
 // painted sheet, each with an authored far version.
 const NATURE_KEYS = ['pine', 'cityTree', 'log'];
+let carMats = null;
 let natureMat = null, natureTex = null;
 export const natureTexture = () => natureTex;
 const propModels = {}; // key -> normalized template (grounded at y=0, centered)
@@ -38,7 +39,19 @@ export function preloadPropModels() {
         propModels[key] = wrap;
       })));
     }).catch((e) => console.warn('[props] nature models failed, using procedural:', e));
-    propModelsPromise = Promise.all([nature, ...MODEL_KEYS.map((key) =>
+    const car = loader.loadAsync(new URL('../assets/props/car.glb', import.meta.url).href).then(({ scene }) => {
+      const near = scene.getObjectByName('near'), src = near.material; near.geometry.userData.far = scene.getObjectByName('far').geometry;
+      src.map.anisotropy = 8;
+      // One sheet, any paint: its alpha marks bodywork, and only that takes the colour.
+      carMats = CARS.map((color) => {
+        const m = LOW ? new THREE.MeshLambertMaterial({ color, map: src.map }) : new THREE.MeshStandardMaterial({ color, map: src.map, roughnessMap: src.roughnessMap, metalnessMap: src.metalnessMap, roughness: 1, metalness: 1, envMapIntensity: 0.85 });
+        m.onBeforeCompile = (sh) => { sh.fragmentShader = sh.fragmentShader.replace('#include <map_fragment>', 'vec4 sheet = texture2D(map, vMapUv); diffuseColor = vec4(sheet.rgb * mix(vec3(1.), diffuseColor.rgb, saturate(sheet.a * 2. - 1.)), 1.);'); };
+        m.customProgramCacheKey = () => 'car-paint'; return m;
+      });
+      const wrap = new THREE.Group(); near.geometry.computeBoundingBox(); wrap.add(new THREE.Mesh(near.geometry, src)); wrap.userData.size = near.geometry.boundingBox.getSize(new THREE.Vector3());
+      propModels.car = wrap;
+    }).catch((e) => console.warn('[props] car failed, using procedural:', e));
+    propModelsPromise = Promise.all([nature, car, ...MODEL_KEYS.map((key) =>
       loader.loadAsync(new URL(`../assets/props/${key}.glb`, import.meta.url).href).then((gltf) => {
         const scene = gltf.scene;
         scene.updateMatrixWorld(true);
@@ -208,6 +221,19 @@ export function makeContainer(rand) {
   return g;
 }
 
+// A window or door is a real frame around its pane, never sheets of paper on a
+// wall: at 200 m the depth buffer can't tell apart faces a few cm from each
+// other, and they flicker. Keep every visible layer 6 cm or more from the next.
+// `face` is the wall's z, `s` the way it faces.
+function opening(g, x, y, w, h, face, s, trim, fill, { bars = 0.12, tile = 0, sill = true, out = 0.2, inset = 0.08, cross = true } = {}) {
+  const z = (d) => s * (face + d / 2 - 0.03), deep = (d) => d + 0.06;
+  for (const k of [-1, 1]) box(g, bars, h + bars * 2, deep(out), trim, x + k * (w + bars) / 2, y, z(out));
+  box(g, w, bars, deep(out), trim, x, y + (h + bars) / 2, z(out));
+  if (sill) box(g, w, bars, deep(out), trim, x, y - (h + bars) / 2, z(out));
+  box(g, w, h, deep(inset), fill, x, y, z(inset), tile);
+  if (cross) box(g, 0.05, h, deep(inset + 0.07), trim, x, y, z(inset + 0.07));
+}
+
 export function makeWarehouse(rand) {
   const g = new THREE.Group();
   const w = 10 + rand() * 6, d = 8 + rand() * 5, h = 5 + rand() * 2.5;
@@ -219,11 +245,10 @@ export function makeWarehouse(rand) {
   const doors = w > 12.5 ? [-w * 0.24, w * 0.24] : [0];
   for (const s of [-1, 1]) {
     for (const x of doors) {
-      box(g, 3.5, 3.6, 0.12, trim, x, 1.8, s * (d / 2 + 0.09));
-      box(g, 3.1, 3.3, 0.14, surf(0x66706f, 'corrugated'), x, 1.65, s * (d / 2 + 0.12), 1.6);
+      opening(g, x, 1.65, 3.1, 3.3, d / 2, s, trim, surf(0x66706f, 'corrugated'), { bars: 0.2, tile: 1.6, sill: false, cross: false, out: 0.24, inset: 0.15 });
       box(g, 3.8, 0.16, 1.3, dark, x, 3.85, s * (d / 2 + 0.6));
     }
-    for (let x = -w / 2 + 1.6; x < w / 2 - 1; x += 2.6) box(g, 1.7, 0.7, 0.1, dark, x, h - 0.75, s * (d / 2 + 0.02));
+    for (let x = -w / 2 + 1.6; x < w / 2 - 1; x += 2.6) box(g, 1.7, 0.7, 0.2, dark, x, h - 0.75, s * (d / 2 - 0.02));
   }
   for (let i = 0; i < 2; i++) { const vx = (i - 0.5) * w * 0.5; part(g, new THREE.CylinderGeometry(0.42, 0.42, 0.9, 10), trim, vx, h + d * 0.17, 0); part(g, new THREE.CylinderGeometry(0.1, 0.62, 0.35, 10), dark, vx, h + d * 0.17 + 0.6, 0); }
   return { g, r: Math.max(w, d) / 2 };
@@ -296,11 +321,11 @@ export function makeBuilding(rand) {
   part(g, geo, m, 0, h / 2, 0);
   box(g, w + 0.2, 0.7, d + 0.2, surf(0xa59c8c, 'stone'), 0, 0.35, 0, 2.6);
   for (const [bw, bd, x, z] of [[w + 0.5, 0.32, 0, d / 2 + 0.1], [w + 0.5, 0.32, 0, -d / 2 - 0.1], [0.32, d + 0.5, w / 2 + 0.1, 0], [0.32, d + 0.5, -w / 2 - 0.1, 0]]) box(g, bw, 0.95, bd, trim, x, h + 0.25, z, 3);
-  box(g, w, 0.1, d, surf(0x6d6860, 'plain'), 0, h + 0.03, 0, 4);
+  box(g, w - 0.2, 0.16, d - 0.2, surf(0x6d6860, 'plain'), 0, h + 0.02, 0, 4);
   for (const s of [-1, 1]) {
-    box(g, 1.5, 2.5, 0.16, trim, 0, 1.25, s * (d / 2 + 0.06)); box(g, 1.1, 2.2, 0.2, surf([0x5d3a2a, 0x2f4c58, 0x39513a][(rand() * 3) | 0], 'planks'), 0, 1.1, s * (d / 2 + 0.08), 1);
+    opening(g, 0, 1.1, 1.1, 2.2, d / 2, s, trim, surf([0x5d3a2a, 0x2f4c58, 0x39513a][(rand() * 3) | 0], 'planks'), { bars: 0.2, tile: 1, sill: false, cross: false, out: 0.25, inset: 0.17 });
     box(g, 2.6, 0.12, 1.1, surf([0xb5432f, 0x3f6f6a, 0xc9a24a][(rand() * 3) | 0]), 0, 2.75, s * (d / 2 + 0.55)).rotation.x = s * 0.22;
-    if (h > 9) for (let f = 1; f < floors; f += 2) { const bx = w * 0.27 * (f % 4 === 1 ? 1 : -1); box(g, 2, 0.14, 1, trim, bx, (f * h) / floors + 0.1, s * (d / 2 + 0.5)); box(g, 2, 0.75, 0.06, dark, bx, (f * h) / floors + 0.5, s * (d / 2 + 0.98)); }
+    if (h > 9) for (let f = 1; f < floors; f += 2) { const bx = w * 0.27 * (f % 4 === 1 ? 1 : -1); box(g, 2, 0.14, 1, trim, bx, (f * h) / floors + 0.1, s * (d / 2 + 0.5)); box(g, 1.86, 0.75, 0.06, dark, bx, (f * h) / floors + 0.53, s * (d / 2 + 0.9)); }
   }
   box(g, 2.2, 2.2, 2.4, trim, (rand() - 0.5) * w * 0.4, h + 1.1, (rand() - 0.5) * d * 0.4, 3);
   part(g, new THREE.CylinderGeometry(0.75, 0.75, 1.5, 10), surf(0x8a6a4c, 'planks'), w * 0.28, h + 1.4, -d * 0.28);
@@ -321,15 +346,16 @@ export function makeHouse(rand) {
     for (let f = 0; f < (h > 4 ? 2 : 1); f++) for (const x of [-w * 0.31, 0, w * 0.31]) {
       if (f === 0 && x === 0) continue;
       const y = 1.55 + f * 2.6;
-      box(g, 1.24, 1.44, 0.1, trim, x, y, s * (d / 2 + 0.03)); box(g, 1, 1.2, 0.14, glass, x, y, s * (d / 2 + 0.03)); box(g, 0.05, 1.2, 0.18, trim, x, y, s * (d / 2 + 0.03));
-      for (const k of [-0.83, 0.83]) box(g, 0.36, 1.4, 0.08, door, x + k, y, s * (d / 2 + 0.04), 1);
+      opening(g, x, y, 1, 1.2, d / 2, s, trim, glass);
+      for (const k of [-0.83, 0.83]) box(g, 0.36, 1.4, 0.2, door, x + k, y, s * (d / 2 + 0.01), 1);
     }
-    box(g, 1.2, 2.2, 0.12, trim, 0, 1.2, s * (d / 2 + 0.03)); box(g, 0.95, 2, 0.16, door, 0, 1.1, s * (d / 2 + 0.04), 1); box(g, 1.6, 0.22, 0.9, surf(0xa39c90, 'plain'), 0, 0.11, s * (d / 2 + 0.5), 2);
+    opening(g, 0, 1.1, 0.95, 2, d / 2, s, trim, door, { tile: 1, sill: false, cross: false, out: 0.24, inset: 0.16 }); box(g, 1.6, 0.22, 0.9, surf(0xa39c90, 'plain'), 0, 0.11, s * (d / 2 + 0.5), 2);
   }
   return { g, r: Math.max(w, d) / 2 };
 }
 
-const CARS = [0xb1402f, 0x3d6a95, 0xc4c6c3, 0x3d4246, 0x9a8a45, 0x5c7a5e];
+const CARS = [0xb1402f, 0x3d6a95, 0xc4c6c3, 0x4a5054, 0xb39a45, 0x5c7a5e];
+const CAR_FRONT = Math.PI / 2;
 const WHEEL = new THREE.CylinderGeometry(0.36, 0.36, 0.24, 12).rotateZ(Math.PI / 2), HUB = new THREE.CylinderGeometry(0.17, 0.17, 0.26, 8).rotateZ(Math.PI / 2);
 const cabin = (w, h, l, slopeF, slopeB) => {
   const b = new THREE.BoxGeometry(w, h, l), p = b.attributes.position;
@@ -338,7 +364,9 @@ const cabin = (w, h, l, slopeF, slopeB) => {
 };
 const CABIN = cabin(1.66, 0.62, 2.35, 0.62, 0.38), GLASS = cabin(1.69, 0.44, 2.28, 0.46, 0.28);
 export function makeCar(rand) {
-  const g = new THREE.Group(), m = surf(CARS[(rand() * CARS.length) | 0], 'paint'), dark = surf(0x1f2326, 'rubber'), glass = surf(0x2d3d46, 'glass'), chrome = surf(0xb9bdbd, 'metal');
+  const pick = (rand() * CARS.length) | 0, inst = modelInstance('car', { width: 4.6 });
+  if (inst) { const g = new THREE.Group(); inst.children[0].material = carMats[pick]; inst.rotation.y = CAR_FRONT; g.add(inst); return g; }
+  const g = new THREE.Group(), m = surf(CARS[pick], 'paint'), dark = surf(0x1f2326, 'rubber'), glass = surf(0x2d3d46, 'glass'), chrome = surf(0xb9bdbd, 'metal');
   box(g, 1.86, 0.52, 4.2, m, 0, 0.66, 0); box(g, 1.8, 0.16, 4.1, dark, 0, 0.38, 0);
   part(g, CABIN, m, 0, 1.21, 0.22); part(g, GLASS, glass, 0, 1.2, 0.22);
   for (const x of [-0.84, 0.84]) for (const z of [-1.32, 1.32]) { part(g, WHEEL, dark, x, 0.36, z); part(g, HUB, chrome, x, 0.36, z); }
@@ -392,8 +420,8 @@ export function makeShed(rand) {
   const g = new THREE.Group(), wall = surf([0x9a7a58, 0x7f8a78, 0x94604a][(rand() * 3) | 0], 'planks'), trim = surf(0xd8cfbc), dark = surf(0x33383a);
   box(g, 3.6, 2.4, 3, wall, 0, 1.2, 0, 1.8);
   part(g, gableGeo(3.56, 0.86, 2.96, 1.8), wall, 0, 2.38, 0); part(g, gableGeo(4.2, 0.95, 3.7, 2.4), surf(0x6b5f56, 'shingle'), 0, 2.42, 0);
-  box(g, 1.1, 1.95, 0.08, trim, -0.7, 1, 1.52); box(g, 0.92, 1.85, 0.12, surf(0x5d4632, 'planks'), -0.7, 0.95, 1.52, 1);
-  for (const [x, z] of [[0.85, 1.52], [0, -1.52]]) { box(g, 0.98, 0.88, 0.08, trim, x, 1.4, z); box(g, 0.8, 0.7, 0.12, dark, x, 1.4, z); box(g, 0.05, 0.7, 0.14, trim, x, 1.4, z); }
+  opening(g, -0.7, 0.93, 0.92, 1.85, 1.5, 1, trim, surf(0x5d4632, 'planks'), { bars: 0.1, tile: 1, sill: false, cross: false, out: 0.14, inset: 0.07 });
+  for (const [x, s] of [[0.85, 1], [0, -1]]) opening(g, x, 1.4, 0.8, 0.7, 1.5, s, trim, dark, { bars: 0.09, out: 0.15 });
   return g;
 }
 
@@ -421,7 +449,7 @@ export function makeBarrel(rand) {
 export function makeHay() {
   const g = new THREE.Group(), m = surf(0xe0c468, 'planks');
   box(g, 1.4, 0.95, 0.95, m, 0, 0.48, 0, 0.8);
-  for (const x of [-0.35, 0.35]) box(g, 0.05, 0.97, 0.97, surf(0x8a5f34), x, 0.48, 0);
+  for (const x of [-0.35, 0.35]) box(g, 0.05, 1.03, 1.03, surf(0x8a5f34), x, 0.48, 0);
   return g;
 }
 
@@ -522,8 +550,8 @@ export function makeStoneBlock(rand) {
 }
 export function makeDigger(rand) {
   const g = new THREE.Group(), y = surf(0xd99a2b, 'paint'), d = surf(0x2c2f31, 'metal'), gl = surf(0x34454e, 'glass');
-  for (const x of [-1.25, 1.25]) { box(g, 0.62, 0.85, 3.9, d, x, 0.45, 0); for (const z of [-1.4, -0.5, 0.5, 1.4]) part(g, HUB, surf(0x6a6f70), x, 0.42, z).scale.set(2.6, 1.6, 1.6); }
-  box(g, 2.7, 1.1, 3.2, y, 0, 1.6, 0.4); box(g, 2.5, 0.8, 1.1, d, 0, 1.7, 1.9); box(g, 1.1, 1.5, 1.5, y, -0.75, 2.7, -0.45); box(g, 1.14, 0.9, 1.3, gl, -0.75, 2.85, -0.5);
+  for (const x of [-1.25, 1.25]) { box(g, 0.62, 0.85, 3.9, d, x, 0.45, 0); for (const z of [-1.4, -0.5, 0.5, 1.4]) part(g, HUB, surf(0x6a6f70), x, 0.42, z).scale.set(3.1, 1.6, 1.6); }
+  box(g, 2.7, 1.1, 3.2, y, 0, 1.6, 0.4); box(g, 2.5, 0.8, 1.2, d, 0, 1.7, 1.95); box(g, 1.1, 1.5, 1.5, y, -0.75, 2.7, -0.45); box(g, 1.24, 0.9, 1.24, gl, -0.75, 2.85, -0.45); box(g, 0.9, 0.9, 1.64, gl, -0.75, 2.85, -0.45);
   const lift = 0.5 + rand() * 0.25;
   box(g, 0.42, 0.5, 4.2, y, 0.35, 3.1, -2.7).rotation.x = lift; box(g, 0.34, 2.6, 0.42, y, 0.35, 2.9, -4.7).rotation.x = 0.28; box(g, 1.1, 0.9, 0.9, d, 0.35, 1.35, -4.9);
   return g;

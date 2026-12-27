@@ -84,11 +84,11 @@ export function listen(cam) {
 }
 
 // ---------------- Rifle ----------------
+let after = [];
 export function shot() {
   play(pick('shot', 2), { gain: 1.9, vary: 0.02, wet: 0.8 });
   play('shotTail', { gain: 1.1, delay: 0.05, vary: 0.03 });
-  play('bolt', { gain: 0.36, delay: 0.75, vary: 0.02 });
-  play('casing', { gain: 0.16, delay: 1.35, vary: 0.08 });
+  after = [play('bolt', { gain: 0.36, delay: 0.75, vary: 0.02 }), play('casing', { gain: 0.16, delay: 1.35, vary: 0.08 })];
   if (!ctx) return; // the valley goes quiet for a moment after a shot
   const g = bed.gain, t = ctx.currentTime; g.cancelScheduledValues(t); g.setTargetAtTime(0.15, t, 0.02); g.setTargetAtTime(1, t + 0.7, 0.8);
 }
@@ -107,8 +107,22 @@ export function enemyShot(from, dist, hit) {
   else play(pick('crack', 2), { gain: 0.85, delay: fly, vary: 0.05, wet: 0.25 });
   play(pick('far', 3), { gain: Math.min(0.9, 0.3 + 40 / (dist + 40)), at: from, delay: Math.max(0.05, dist / SOUND_SPEED), lowpass: Math.max(1800, 9000 - dist * 25), vary: 0.03, wet: 1 });
 }
-export function bulletCam() { play(pick('crack', 2), { gain: 0.5, rate: 0.3, delay: 0.75, wet: 0.5 }); play(pick('crack', 2), { gain: 0.35, rate: 0.22, delay: 1.35, wet: 0.7 }); }
-export function finalHit() { play('body', { gain: 1, rate: 0.75, wet: 0.35 }); play('heart', { gain: 0.8, delay: 0.35, rate: 0.8 }); }
+// The last shot: air tearing past, rising all the way in, then everything lands at once.
+export function bulletCam(flight, impact) {
+  for (const s of after) s?.stop();
+  if (!buf.wind || !ctx) return;
+  const t = ctx.currentTime + impact - flight, s = ctx.createBufferSource(), f = ctx.createBiquadFilter(), g = ctx.createGain();
+  s.buffer = buf.wind; s.playbackRate.setValueAtTime(1.6, t); s.playbackRate.exponentialRampToValueAtTime(5, t + flight);
+  f.type = 'bandpass'; f.Q.value = 0.9; f.frequency.setValueAtTime(400, t); f.frequency.exponentialRampToValueAtTime(3800, t + flight);
+  g.gain.setValueAtTime(0.01, t); g.gain.exponentialRampToValueAtTime(3.2, t + flight - 0.02); g.gain.linearRampToValueAtTime(0, t + flight);
+  s.connect(f).connect(g).connect(dry); s.start(t, 2); s.stop(t + flight + 0.05);
+}
+export function finalHit() {
+  play('crack1', { gain: 0.9 }); play('body', { gain: 1.7, rate: 0.85, wet: 0.4 }); play('dirtHit1', { gain: 1.1, rate: 0.7, wet: 0.3 });
+  play('shot2', { gain: 1.3, rate: 0.45, lowpass: 420, wet: 0.7 }); // felt more than heard
+  play('cloth2', { gain: 0.9, delay: 0.12, rate: 0.8 });
+}
+export function bodyFall(near) { play('dirtHit2', { gain: 0.9 * near, rate: 0.55, lowpass: 1500 }); play('cloth1', { gain: 0.8 * near, rate: 0.7 }); play('metalHit2', { gain: 0.18 * near, delay: 0.22, rate: 0.8 }); }
 export function confirmHit() { play('body', { gain: 0.8 }); }
 export function roundWon() { play('win', { gain: 0.32, delay: 0.5 }); }
 export function roundLost() { play('lose', { gain: 0.38, delay: 0.7 }); }

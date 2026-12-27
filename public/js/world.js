@@ -230,7 +230,7 @@ export function buildWorld(seed, mapId = 'canyon', level = null) {
   function sightMesh(m) {
     const g = m.geometry;
     if (g.userData.cards || (g.index ? g.index.count : g.attributes.position.count) < 2700) return m; // leaf cards can't be simplified
-    const o = new THREE.Mesh(simplified(g), m.material);
+    const o = new THREE.Mesh(g.userData.far || simplified(g), m.material);
     o.matrixWorld.copy(m.matrixWorld);
     return o;
   }
