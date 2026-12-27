@@ -86,10 +86,10 @@ export function listen(cam) {
 
 // ---------------- Rifle ----------------
 let after = [];
-export function shot() {
+export function shot(mine = true) { // the bolt and the brass are only ever heard from your own rifle
   play(pick('shot', 2), { gain: 1.9, vary: 0.02, wet: 0.8 });
   play('shotTail', { gain: 1.1, delay: 0.05, vary: 0.03 });
-  after = [play('bolt', { gain: 0.36, delay: 0.75, vary: 0.02 }), play('casing', { gain: 0.16, delay: 1.35, vary: 0.08 })];
+  after = !mine ? [] : [play('bolt', { gain: 0.36, delay: 0.75, vary: 0.02 }), play('casing', { gain: 0.16, delay: 1.35, vary: 0.08 })];
   if (!ctx) return; // the valley goes quiet for a moment after a shot
   const t = ctx.currentTime; for (const [g, low] of [[bed.gain, 0.15], [duck.gain, 0.3]]) { g.cancelScheduledValues(t); g.setTargetAtTime(low, t, 0.02); g.setTargetAtTime(1, t + 0.7, 0.8); }
 }
@@ -169,7 +169,7 @@ export function setMusic() { fade(tuneLevel(), 0.1); }
 // How much the match music presses: low while hiding, full in the hunt, nearly out for the kill.
 export function mood(v) { if (moodNow === v) return; moodNow = v; if (tune?.name === 'match') fade(tuneLevel(), v < 0.5 ? 0.3 : 1.5); }
 export function click() { play('click', { gain: 0.3 }); }
-export function tick(last) { play('zoom', { gain: last ? 0.8 : 0.5, rate: last ? 0.7 : 0.9, wet: last ? 0.4 : 0 }); }
+export function tick(last) { play('heart', { gain: last ? 1 : 0.7, rate: last ? 0.85 : 1.1, wet: last ? 0.4 : 0 }); } // nothing that could pass for someone's scope
 
 // ---------------- Place ----------------
 const BEDS = {

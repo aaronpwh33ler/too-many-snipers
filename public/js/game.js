@@ -782,7 +782,7 @@ export class Game {
     }
     this.spawnTracer(muzzlePos, end);
     this.spawnSprite(this.glintTexture, muzzlePos, 3.2, 0.12); // muzzle flash gives them away
-    if (hit && this.score.foe + 1 >= this.scoreToWin) sfx.shot(); // the camera is about to be right beside it
+    if (hit && this.score.foe + 1 >= this.scoreToWin) sfx.shot(false); // the camera is about to be right beside it
     else sfx.enemyShot(muzzlePos, muzzlePos.distanceTo(this.camera.position), hit);
     if (hit && isTouch) navigator.vibrate?.([80, 40, 120]);
     if (hit) this.endRound(false, at);
@@ -804,8 +804,10 @@ export class Game {
       if (s.pose !== this.myPose) sfx.stance();
     }
     s.x = f.x; s.z = f.z; s.pose = this.myPose;
-    if (s.scoped !== this.playerScoped) { sfx.scope(this.playerScoped); s.scoped = this.playerScoped; }
-    if (s.zoom !== this.zoomIdx) { sfx.zoom(); s.zoom = this.zoomIdx; }
+    // Only what your own hands do mid-hunt: no scope noises as a round ends or resets.
+    const hunting = this.phase === 'snipe';
+    if (s.scoped !== this.playerScoped) { if (hunting) sfx.scope(this.playerScoped); s.scoped = this.playerScoped; }
+    if (s.zoom !== this.zoomIdx) { if (hunting) sfx.zoom(); s.zoom = this.zoomIdx; }
     // Your pulse comes up as your air runs out.
     if (this.phase === 'snipe' && this.playerScoped && (this.steadying || this.postJerkT > 0)) {
       if ((s.beat -= dt) <= 0) { s.beat = 0.95 - 0.35 * (1 - this.breath); sfx.heartbeat(1 - this.breath); }
