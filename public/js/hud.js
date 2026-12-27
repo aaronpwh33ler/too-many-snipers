@@ -106,6 +106,7 @@ export function bindTouch(game, canvas) {
   const down = (e) => {
     if (e.pointerType === 'mouse') return;
     e.preventDefault(); canvas.setPointerCapture(e.pointerId);
+    game.skipCine();
     if (moveId === null && e.clientX < innerWidth * 0.45 && game.phase === 'hide' && !game.me.locked) { moveId = e.pointerId; ox = e.clientX; oy = e.clientY; stick.style.left = ox + 'px'; stick.style.top = oy + 'px'; stick.style.opacity = 1; }
     else startLook(e);
   };

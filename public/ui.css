@@ -121,12 +121,13 @@ button { cursor: pointer; background: none; border: 0; }
 #breathFill { display: block; height: 100%; background: #9fd0ee; } #breath.low #breathFill { background: var(--red); }
 #damageFlash { position: fixed; inset: 0; z-index: 12; pointer-events: none; opacity: 0; background: radial-gradient(circle, rgba(150, 20, 8, .35), rgba(120, 10, 0, .95)); }
 
-/* ---------- Pose wheel ---------- */
-#poseMenu { position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%); z-index: 13; pointer-events: none; }
-#poseMenu .wedge { fill: rgba(18, 20, 15, .84); stroke: var(--line); stroke-width: 1.5; } #poseMenu .wedge.sel { fill: var(--brass); }
-#poseMenu text { fill: var(--bone); font-size: 17px; font-weight: 600; } #poseMenu .wlbl.sel { fill: var(--ink); }
-#poseMenu .icon.sel { filter: brightness(0); }
-#poseMenu .hub { fill: rgba(18, 20, 15, .95); stroke: var(--line); } #poseMenu .hubMain { fill: var(--brass-hi); } #poseMenu .hubSub { display: none; }
+/* ---------- Kill camera ---------- */
+#bars i { position: fixed; left: 0; right: 0; height: 9vh; background: #0b0c08; z-index: 9; transition: transform .45s cubic-bezier(.2, .8, .2, 1); pointer-events: none; }
+#bars i:first-child { top: 0; transform: translateY(-101%); } #bars i:last-child { bottom: 0; transform: translateY(101%); } .cine #bars i { transform: none; }
+.cine #hud > :not(#bannerBox), .cine #touch, .cine #scope { display: none; } .cine #bannerBox { top: auto; bottom: 13vh; }
+#spot { position: fixed; top: 0; left: 0; width: 0; z-index: 12; pointer-events: none; text-shadow: 0 1px 4px #000; color: var(--bone); }
+#spot span { position: absolute; left: 0; transform: translateX(-50%); white-space: nowrap; } #spot span { bottom: 18px; font-size: 19px; font-weight: 500; }
+#spot::after { content: ''; position: absolute; left: -9px; bottom: 2px; border: 9px solid transparent; border-top: 11px solid #ff6a54; border-bottom: 0; }
 
 /* ---------- Cards ---------- */
 .veil { background: rgba(10, 11, 8, .62); backdrop-filter: blur(5px); display: grid; place-items: center; }

@@ -380,12 +380,19 @@ export function buildWorld(seed, mapId = 'canyon', level = null) {
   refreshSamples();
 
   const _h = new THREE.Vector3(), _c = new THREE.Vector3();
-  function exposureCount(pos, enemySideSign, headHeight = 1.15) {
-    _h.set(pos.x, pos.y + headHeight, pos.z); _c.set(pos.x, pos.y + headHeight * 0.55, pos.z);
-    let count = 0;
-    for (const eye of samples[String(enemySideSign)]) if (losClear(eye, _h) || losClear(eye, _c)) count++;
+  // These checks cast many rays, too many for one frame. Each is a job that
+  // pauses after every ray, so the game can spread it out; finish() runs it whole.
+  const finish = (job) => { let r; do r = job.next(); while (!r.done); return r.value; };
+  function* exposureJob(pos, enemySideSign, headHeight = 1.15) {
+    const x = pos.x, y = pos.y, z = pos.z; let count = 0;
+    for (const eye of samples[String(enemySideSign)]) {
+      _h.set(x, y + headHeight, z); _c.set(x, y + headHeight * 0.55, z);
+      if (losClear(eye, _h) || losClear(eye, _c)) count++;
+      yield;
+    }
     return count;
   }
+  const exposureCount = (...a) => finish(exposureJob(...a));
 
   // ---------------- Fairness: can these two players really see each other? ----------------
   // Stricter than losClear: tests the models exactly as drawn, leaves included,
@@ -421,21 +428,33 @@ export function buildWorld(seed, mapId = 'canyon', level = null) {
   const riverDistance = (p) => (base === 'flat' ? 999 : Math.abs(p.x - land.riverX(p.z / s) * s));
   const eyeOf = (p) => new THREE.Vector3(p.pos.x, p.pos.y + POSE_HEIGHTS[p.pose].eye, p.pos.z);
   const _pt = new THREE.Vector3();
-  function showsPart(eye, who, yaw) {
+  function* showsPart(eye, who, yaw) {
     const c = Math.cos(yaw), n = Math.sin(yaw);
-    return Object.values(PARTS[who.pose]).some((part) => part.every(([x, y, z]) => clearView(eye, _pt.set(who.pos.x + x * c + z * n, who.pos.y + y, who.pos.z - x * n + z * c))));
+    for (const part of Object.values(PARTS[who.pose])) {
+      let whole = true;
+      for (const [x, y, z] of part) {
+        whole = clearView(eye, _pt.set(who.pos.x + x * c + z * n, who.pos.y + y, who.pos.z - x * n + z * c));
+        yield;
+        if (!whole) break;
+      }
+      if (whole) return true;
+    }
+    return false;
   }
   // `a` sees a whole head, arm or leg of `b`, however b turns while hunting for a.
-  function sees(a, b, turns = [0, 0.45, -0.45]) {
+  function* sees(a, b, turns = [0, 0.45, -0.45]) {
     const eye = eyeOf(a), yaw = Math.atan2(b.pos.x - a.pos.x, b.pos.z - a.pos.z);
-    return turns.every((t) => showsPart(eye, b, yaw + t));
+    for (const t of turns) if (!(yield* showsPart(eye, b, yaw + t))) return false;
+    return true;
   }
-  const fairPair = (a, b, turns) => sees(a, b, turns) && sees(b, a, turns);
+  function* fairPairJob(a, b, turns) { return (yield* sees(a, b, turns)) && (yield* sees(b, a, turns)); }
+  const fairPair = (a, b, turns) => finish(fairPairJob(a, b, turns));
 
   // Standing lookouts on the far side that would make a fair fight with this
   // spot. A spot with several is always answerable by the other player.
   const lookout = (sg, i) => { const p = samples[String(sg)][i]; return { pos: new THREE.Vector3(p.x, p.y - 1.8, p.z), pose: 'stand' }; };
-  const fairFrom = (who, enemySide, i) => fairPair(who, lookout(enemySide, i));
+  const fairFromJob = (who, enemySide, i) => fairPairJob(who, lookout(enemySide, i));
+  const fairFrom = (who, enemySide, i) => finish(fairFromJob(who, enemySide, i));
   function fairCount(who, enemySide, enough = 20) {
     let n = 0;
     for (let i = 0; i < 20 && n < enough; i++) if (fairFrom(who, enemySide, i)) n++;
@@ -523,7 +542,6 @@ export function buildWorld(seed, mapId = 'canyon', level = null) {
   }
 
   // ---------------- Per-frame: wind, level of detail, shadows ----------------
-  let shadowT = 0;
   const view = { thin: false }, fog = new THREE.Fog(bio.sky.horizon, bio.fog.near, bio.fog.far);
   function update(dt, camera) {
     windTime.value += dt;
@@ -541,10 +559,8 @@ export function buildWorld(seed, mapId = 'canyon', level = null) {
       g.im.visible = d < reach;
       if (g.im.visible) g.im.count = Math.max(1, Math.round(g.n * (1 - sstep(d, reach * 0.35, reach) * 0.92)));
     }
-    // The map is static, so its shadows are too; this slow refresh only keeps
-    // up with the players. Phones redraw on demand (sun.shadow.needsUpdate).
-    shadowT -= dt;
-    if (shadowT <= 0 && !LOW) { shadowT = 1.5; sun.shadow.needsUpdate = true; }
+    // The map is static, so its shadows are too: redrawing them on a timer only
+    // makes a hitch. They refresh on demand (sun.shadow.needsUpdate).
   }
 
   // ---------------- Planar reflection ----------------
@@ -588,7 +604,7 @@ export function buildWorld(seed, mapId = 'canyon', level = null) {
 
   return {
     group, getHeight, slopeAt, exposureCount, losClear, trace, randomPointOnSide, spawnPointOnSide, resolveCollisions, supportHeight,
-    mapId, typeOf, standingOn, riverDistance, fairPair, fairFrom, fairCount, nearestFair,
+    mapId, typeOf, standingOn, riverDistance, fairPair, fairFrom, fairCount, nearestFair, fairPairJob, fairFromJob, exposureJob, clearView,
     map, bio, props, blockers, samples, terrain, sun, update, reflect, stopReflecting, dispose, trample,
     environment: (renderer) => skyEnvironment(renderer, dome, bio),
     view, fog, sky: bio.sky.horizon,

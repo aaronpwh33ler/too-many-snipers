@@ -73,6 +73,7 @@ bundler, no npm dependencies beyond `ws`.
 | `public/js/scenery.js` | Visual only: lights, sky, water, grass, ground shader, instancing and level of detail. |
 | `public/js/post.js`, `quality.js` | High-tier image pipeline and the Fast / High switch (see below). |
 | `public/js/hud.js`, `public/ui.css` | HUD, compass, scope, touch controls; all interface styling. |
+| `public/js/killcam.js` | After a kill: where the shot came from, and the bullet camera that ends a match. |
 | `public/js/rigged.js` | Character and rifle GLBs, fetched on demand. |
 | `public/editor/` | The map editor. |
 | `tools/pose-icons.mjs` | Renders the white stance pictures in `public/assets/ui/` from the soldier model. |

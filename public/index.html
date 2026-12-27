@@ -117,25 +117,8 @@
   <button data-act="zoom" class="tb snipe-phase scoped-only"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="6"/><path d="M15 15l6 6M10 7.5v5M7.5 10h5"/></svg><span id="zoomWord">9×</span></button>
 </div>
 
-<div id="poseMenu" class="hidden">
-  <svg viewBox="0 0 300 300" width="360" height="360">
-    <path id="wedgeStand"  class="wedge" d="M30.5,81 A138,138 0 0 1 269.5,81 L195,124 A52,52 0 0 0 105,124 Z"/>
-    <path id="wedgeCrouch" class="wedge" d="M269.5,81 A138,138 0 0 1 150,288 L150,202 A52,52 0 0 0 195,124 Z"/>
-    <path id="wedgeProne"  class="wedge" d="M150,288 A138,138 0 0 1 30.5,81 L105,124 A52,52 0 0 0 150,202 Z"/>
-
-    <image class="icon" href="./assets/ui/stand.png" x="122" y="22" width="56" height="56"/>
-    <image class="icon" href="./assets/ui/crouch.png" x="198" y="138" width="50" height="50"/>
-    <image class="icon" href="./assets/ui/prone.png" x="38" y="138" width="62" height="50"/>
-
-    <text id="lblStand"  class="wlbl" x="150" y="98"  text-anchor="middle">STAND</text>
-    <text id="lblCrouch" class="wlbl" x="226" y="206" text-anchor="middle">CROUCH</text>
-    <text id="lblProne"  class="wlbl" x="70"  y="206" text-anchor="middle">PRONE</text>
-
-    <circle cx="150" cy="150" r="47" class="hub"/>
-    <text id="poseCenter" x="150" y="147" text-anchor="middle" class="hubMain">CROUCH</text>
-    <text x="150" y="164" text-anchor="middle" class="hubSub">POSE</text>
-  </svg>
-</div>
+<div id="bars"><i></i><i></i></div>
+<div id="spot" class="hidden"><span id="spotDist"></span></div>
 <div id="damageFlash"></div>
 
 <div id="resume" class="overlay veil hidden">

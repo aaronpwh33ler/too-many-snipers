@@ -107,6 +107,8 @@ export function enemyShot(from, dist, hit) {
   else play(pick('crack', 2), { gain: 0.85, delay: fly, vary: 0.05, wet: 0.25 });
   play(pick('far', 3), { gain: Math.min(0.9, 0.3 + 40 / (dist + 40)), at: from, delay: Math.max(0.05, dist / SOUND_SPEED), lowpass: Math.max(1800, 9000 - dist * 25), vary: 0.03, wet: 1 });
 }
+export function bulletCam() { play(pick('crack', 2), { gain: 0.5, rate: 0.3, delay: 0.75, wet: 0.5 }); play(pick('crack', 2), { gain: 0.35, rate: 0.22, delay: 1.35, wet: 0.7 }); }
+export function finalHit() { play('body', { gain: 1, rate: 0.75, wet: 0.35 }); play('heart', { gain: 0.8, delay: 0.35, rate: 0.8 }); }
 export function confirmHit() { play('body', { gain: 0.8 }); }
 export function roundWon() { play('win', { gain: 0.32, delay: 0.5 }); }
 export function roundLost() { play('lose', { gain: 0.38, delay: 0.7 }); }

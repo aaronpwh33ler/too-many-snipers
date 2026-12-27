@@ -12,6 +12,7 @@ import { LOW } from './quality.js';
 import { Post } from './post.js';
 import { addRim } from './prop-kit.js';
 import * as sfx from './audio.js';
+import { KillCam, REVEAL_TIME, BULLET_TIME } from './killcam.js';
 
 const HIDE_TIME = 30;
 const SNIPE_TIME = 150; // stalemate cap — if nobody scores, the round is a draw
@@ -30,7 +31,11 @@ const REPLY_TIME = 20; // seconds the second player gets once the first has lock
 
 const POSE_LIST = ['stand', 'crouch', 'prone'];
 const POSE_LABEL = { stand: 'Standing', crouch: 'Crouching', prone: 'Prone' };
-const POSE_SPEED = { stand: 1, crouch: 0.6, prone: 0.35 }; // live movement multipliers
+const POSE_SPEED = { stand: 1, crouch: 0.68, prone: 0.42 }; // live movement multipliers
+
+const calm = matchMedia('(prefers-reduced-motion: reduce)').matches; // no head bob for those who ask for less motion
+const toward = (rate, dt) => 1 - Math.exp(-rate * dt); // same glide at any frame rate
+let tuned = null; // what this machine settled on last match
 
 const $ = (id) => document.getElementById(id);
 
@@ -45,7 +50,8 @@ export class Game {
     // --- Renderer / scene ---
     this.renderer = new THREE.WebGLRenderer({ antialias: LOW, powerPreference: 'high-performance' });
     this.renderer.setSize(window.innerWidth, window.innerHeight);
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    this.sharpest = Math.min(window.devicePixelRatio, 2, Math.max(1, Math.sqrt(4.4e6 / (window.innerWidth * window.innerHeight)))); // a big Retina window is more pixels than the eye needs
+    this.renderer.setPixelRatio(Math.min(this.sharpest, tuned?.pr || 9));
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     document.body.appendChild(this.renderer.domElement);
@@ -117,9 +123,8 @@ export class Game {
       eyeH: 1.65, locked: false,
     };
     this.myPose = 'stand';
-    this.poseMenuOpen = false;
-    this.poseAccum = 0;
-    this.poseSel = 1;
+    this.vel = new THREE.Vector2(); // ground speed, x and z
+    this.stride = 0; this.bob = 0; this.stepOff = 0; this.dip = 0; this.lean = 0; this.turnLag = new THREE.Vector2();
     this.vy = 0;
     this.airborne = false;
     this.playerExposure = 0;
@@ -143,7 +148,6 @@ export class Game {
     this.postJerkT = 0;         // panic-breathing window after a jerk
     this.glintTimer = 0;
     this.aimSendTimer = 0;
-    this.exposureCheckTimer = 0;
     this.rematchMe = false;
     this.rematchFoe = false;
 
@@ -261,26 +265,18 @@ export class Game {
       this.keys[e.code] = true;
       if (e.code === 'Space') e.preventDefault();
       if (e.code === 'KeyE' && this.phase === 'hide' && !this.me.locked) this.tryLock(false);
-      if (e.code === 'KeyQ' && this.phase === 'hide' && !this.me.locked && !this.poseMenuOpen) this.openPoseMenu();
+      if (e.code === 'KeyQ' && !e.repeat && this.phase === 'hide' && !this.me.locked) this.myPose = this.nextPose;
       if (e.code === 'KeyV' && this.phase === 'hide') this.thirdPerson = !this.thirdPerson; // no peeking around cover mid-hunt
     };
-    this.onKeyUp = (e) => {
-      this.keys[e.code] = false;
-      if (e.code === 'KeyQ' && this.poseMenuOpen) this.closePoseMenu(true);
-    };
+    this.onKeyUp = (e) => { this.keys[e.code] = false; };
     this.onMouseMove = (e) => {
       if (document.pointerLockElement !== this.renderer.domElement) return;
-      if (this.poseMenuOpen) {
-        // While the wheel is held open, flicking the mouse picks a wedge.
-        this.updatePoseWheel(e.movementX, e.movementY);
-        return;
-      }
       this.look(e.movementX, e.movementY);
     };
     this.onMouseDown = (e) => {
       if (document.pointerLockElement !== this.renderer.domElement) return;
       if (e.button === 2) this.scopeHeld = true;
-      if (e.button === 0 && this.phase === 'snipe') this.fire();
+      if (e.button === 0 && this.phase === 'snipe') this.fire(); else if (e.button === 0) this.skipCine();
     };
     this.onMouseUp = (e) => { if (e.button === 2) this.scopeHeld = false; };
     this.onContext = (e) => e.preventDefault();
@@ -334,6 +330,7 @@ export class Game {
     const sens = 0.0022 * settings.look * (this.fovCurrent / BASE_FOV);
     this.me.yaw -= dx * sens;
     this.me.pitch = THREE.MathUtils.clamp(this.me.pitch - dy * sens, -1.45, 1.45);
+    this.turnLag.x = THREE.MathUtils.clamp(this.turnLag.x + dx * sens * 0.22, -0.07, 0.07); this.turnLag.y = THREE.MathUtils.clamp(this.turnLag.y + dy * sens * 0.22, -0.05, 0.05);
   }
 
   get nextPose() { return POSE_LIST[(POSE_LIST.indexOf(this.myPose) + 1) % 3]; }
@@ -347,55 +344,6 @@ export class Game {
     else if (act === 'fire' && this.phase === 'snipe') this.fire();
     else if (act === 'zoom') this.zoomIdx = (this.zoomIdx + 1) % ZOOM_FOVS.length;
     else if (act === 'scope') this.scopeHeld = !this.scopeHeld;
-  }
-
-  // ---------------- Pose wheel (hold Q) ----------------
-  // Radial selector: STAND on top, CROUCH bottom-right, PRONE bottom-left.
-  openPoseMenu() {
-    this.poseMenuOpen = true;
-    this.poseVec = { x: 0, y: 0 };
-    this.poseSel = POSE_LIST.indexOf(this.myPose);
-    this.renderPoseMenu();
-    $('poseMenu').classList.remove('hidden');
-  }
-
-  closePoseMenu(commit) {
-    this.poseMenuOpen = false;
-    $('poseMenu').classList.add('hidden');
-    if (commit) this.myPose = POSE_LIST[this.poseSel];
-  }
-
-  updatePoseWheel(dx, dy) {
-    this.poseVec.x += dx;
-    this.poseVec.y += dy;
-    const mag = Math.hypot(this.poseVec.x, this.poseVec.y);
-    if (mag > 130) { // keep the virtual cursor near the wheel
-      this.poseVec.x *= 130 / mag;
-      this.poseVec.y *= 130 / mag;
-    }
-    if (mag > 28) { // dead zone in the hub keeps the current pick
-      const deg = Math.atan2(this.poseVec.y, this.poseVec.x) * 180 / Math.PI; // y down
-      if (deg > -150 && deg <= -30) this.poseSel = 0;      // top → stand
-      else if (deg > -30 && deg <= 90) this.poseSel = 1;   // bottom-right → crouch
-      else this.poseSel = 2;                               // bottom-left → prone
-    }
-    this.renderPoseMenu();
-  }
-
-  renderPoseMenu() {
-    const parts = [
-      [$('wedgeStand'), $('lblStand')],
-      [$('wedgeCrouch'), $('lblCrouch')],
-      [$('wedgeProne'), $('lblProne')],
-    ];
-    const icons = document.querySelectorAll('#poseMenu .icon');
-    for (let i = 0; i < parts.length; i++) {
-      const on = i === this.poseSel;
-      parts[i][0].classList.toggle('sel', on);
-      parts[i][1].classList.toggle('sel', on);
-      if (icons[i]) icons[i].classList.toggle('sel', on);
-    }
-    $('poseCenter').textContent = POSE_LIST[this.poseSel].toUpperCase();
   }
 
   // ---------------- Round flow ----------------
@@ -418,7 +366,8 @@ export class Game {
     this.postJerkT = 0;
     this.myPose = 'stand'; // every hide phase starts on your feet
     if (this.myRig) this.myRig.setPose('stand'); // clears a held death pose too
-    if (this.poseMenuOpen) this.closePoseMenu(false);
+    this.endCine();
+    this.vel.set(0, 0); this.stepOff = this.dip = this.lean = 0; this.check = null;
     this.enemy.locked = false;
     this.enemy.group.visible = false;
 
@@ -455,7 +404,6 @@ export class Game {
 
   tryLock(forced) {
     if (this.me.locked) return;
-    if (this.poseMenuOpen) this.closePoseMenu(true);
     const w = this.world, f = this.me.feet, answering = this.net && this.enemy.locked;
     f.y = w.supportHeight(f.x, f.z, f.y); // no locking in mid-jump
     this.airborne = false; this.vy = 0;
@@ -494,10 +442,10 @@ export class Game {
     this.enemy.pos.set(d.x, d.y ?? this.world.getHeight(d.x, d.z), d.z);
     this.enemy.yaw = this.enemy.netYaw = d.yaw || 0;
     this.setEnemyPose(d.pose || 'crouch');
-    this.enemy.locked = true;
+    this.enemy.locked = true; this.check = null;
     if (!this.me.locked) {
       this.phaseT = Math.max(this.phaseT, REPLY_TIME);
-      this.pairOK = false; this.exposureCheckTimer = 0;
+      this.pairOK = false;
       this.banner('They\'re locked in', 'Find a spot where you can see each other', 2.6);
     } else if (d.saw) this.paired = true;
     else if (this.opts.role === 'B') {
@@ -511,7 +459,7 @@ export class Game {
     this.me.locked = false;
     this.paired = false;
     this.phaseT = Math.max(this.phaseT, REPLY_TIME);
-    this.exposureCheckTimer = 0;
+    this.check = null;
     this.banner('Move', why, 3, 'bad');
   }
 
@@ -608,7 +556,7 @@ export class Game {
     this.banner('Hunt', 'Find them before they find you', 2.2);
   }
 
-  endRound(iWon) {
+  endRound(iWon, hitPoint = null) {
     if (this.phase === 'roundEnd' || this.phase === 'matchEnd') return;
     this.phase = 'roundEnd';
     this.phaseT = ROUND_END_TIME;
@@ -619,25 +567,61 @@ export class Game {
       this.updateScoreHUD();
       return;
     }
-    if (iWon) {
-      this.score.me++;
-      sfx.confirmHit(); sfx.roundWon();
-      if (this.enemy.rig) this.enemy.rig.die();
-      this.banner('Target down', `${Math.round(this.camera.position.distanceTo(this.enemy.pos))} metres`, 3, 'good');
-    } else {
-      this.score.foe++;
-      sfx.roundLost();
-      if (this.myRig) this.myRig.die();
-      this.hud.hurt();
-      this.banner('You got sniped', 'They saw you first', 3, 'bad');
-    }
-    // Reveal where the loser was hiding.
-    const loserPos = iWon
-      ? this.enemy.pos.clone().add(new THREE.Vector3(0, 3.2, 0))
-      : this.camera.position.clone().add(new THREE.Vector3(0, 2.2, 0));
-    this.spawnSprite(this.markerTexture, loserPos, 2.5, ROUND_END_TIME, false);
-    this.updateScoreHUD();
+    if (iWon) this.score.me++; else this.score.foe++;
+    this.showKill(iWon, hitPoint);
   }
+
+  // What each player watches after a hit. The last shot of a match rides the
+  // bullet; before that, the loser is shown where it came from.
+  showKill(iWon, hitPoint = null) {
+    const last = Math.max(this.score.me, this.score.foe) >= this.scoreToWin, foe = this.enemy, metres = Math.round(this.camera.position.distanceTo(foe.pos));
+    this.endCine();
+    const me = { feet: this.me.feet.clone(), pose: this.myPose, rig: this.myRig }, them = { feet: foe.pos.clone(), pose: foe.pose, rig: foe.rig };
+    if (iWon && !last) {
+      this.phaseT = this.net ? REVEAL_TIME : ROUND_END_TIME;
+      sfx.confirmHit(); sfx.roundWon(); this.hud.hit();
+      foe.rig?.die();
+      this.banner('Target down', `${metres} metres`, 3, 'good');
+      this.spawnSprite(this.markerTexture, foe.pos.clone().add(new THREE.Vector3(0, 3.2, 0)), 2.5, ROUND_END_TIME, false);
+      this.updateScoreHUD();
+      return;
+    }
+    if (!iWon) { // turn them to face the shot they just took
+      foe.yaw = Math.atan2(foe.pos.x - this.me.feet.x, foe.pos.z - this.me.feet.z);
+      this.orientRig(foe.group, foe.pos, foe.yaw, foe.pose); foe.group.updateMatrixWorld(true);
+    }
+    if (!last) {
+      this.phaseT = REVEAL_TIME;
+      sfx.roundLost(); this.hud.hurt();
+      this.banner('You got sniped', '', 1.6, 'bad');
+      this.cine = new KillCam(this, 'reveal', { from: foe.muzzle.getWorldPosition(new THREE.Vector3()), to: this.camera.position, shooter: them, victim: me });
+      this.updateScoreHUD();
+      return;
+    }
+    this.phaseT = BULLET_TIME;
+    $('bannerBox').classList.remove('on');
+    if (this.myRig) { // step out of your own eyes
+      this.myRig.setPose(this.myPose); this.myRig.mixer.update(0.6);
+      this.myRig.group.position.copy(this.me.feet); this.orientRig(this.myRig.group, this.me.feet, this.me.yaw, this.myPose);
+      this.myRig.group.visible = true; this.myRig.group.updateMatrixWorld(true);
+      if (iWon) this.myRig.fire();
+    }
+    this.world.sun.shadow.needsUpdate = true;
+    const mine = this.myRig ? this.myRig.muzzle.getWorldPosition(new THREE.Vector3()) : this.camera.position.clone();
+    const chest = this.me.feet.clone(); chest.y += POSE_HEIGHTS[this.myPose].head * 0.8;
+    this.cine = new KillCam(this, 'bullet', {
+      from: iWon ? mine : foe.muzzle.getWorldPosition(new THREE.Vector3()), to: iWon ? hitPoint || foe.pos.clone().add(new THREE.Vector3(0, POSE_HEIGHTS[foe.pose].head * 0.8, 0)) : chest,
+      shooter: iWon ? me : them, victim: iWon ? them : me,
+      onImpact: () => {
+        sfx.finalHit(); if (iWon) sfx.roundWon(); else sfx.roundLost();
+        (iWon ? foe.rig : this.myRig)?.die();
+        this.updateScoreHUD();
+      },
+      onFall: () => this.banner(iWon ? 'Match won' : 'Match lost', `${metres} metre shot`, 3, iWon ? 'good' : 'bad'),
+    });
+  }
+  endCine() { if (!this.cine) return; this.cine.dispose(); this.cine = null; this.fovCurrent = BASE_FOV; }
+  skipCine() { if (this.cine && !this.net && this.phase === 'roundEnd' && this.cine.t > 0.8) this.phaseT = 0; } // a friend is watching theirs too
 
   endMatch() {
     this.phase = 'matchEnd';
@@ -712,7 +696,7 @@ export class Game {
     }
     if (this.bot) this.bot.onPlayerShot(!hitEnemy);
     this.stats.shots++;
-    if (hitEnemy) { this.stats.hits++; this.hud.hit(); this.endRound(true); }
+    if (hitEnemy) { this.stats.hits++; this.endRound(true, first.point.clone()); }
   }
 
   // Skinned meshes cache their bounds from whatever pose they were first
@@ -821,9 +805,9 @@ export class Game {
           // Both shots landed within the network delay. The host keeps the round.
           if (this.roundResult !== false && this.opts.role === 'B') {
             if (this.roundResult === true) this.score.me--;
-            this.score.foe++; this.roundResult = false; this.updateScoreHUD();
-            this.hud.hurt(); this.banner('Traded shots', 'Theirs landed first', 3, 'bad');
-          } else if (this.roundResult === 'draw') { this.score.foe++; this.roundResult = false; this.updateScoreHUD(); }
+            this.score.foe++; this.roundResult = false; this.showKill(false);
+            this.banner('Traded shots', 'Theirs landed first', 3, 'bad');
+          } else if (this.roundResult === 'draw') { this.score.foe++; this.roundResult = false; this.showKill(false); }
           break;
         }
         const dir = new THREE.Vector3(d.dx, d.dy, d.dz);
@@ -866,36 +850,66 @@ export class Game {
   animate() {
     if (this.destroyed) return;
     requestAnimationFrame(this.animate);
-    const raw = this.clock.getDelta(), dt = Math.min(raw, this.net ? 0.25 : 0.05); // a slow device must not fall behind its opponent
+    const raw = this.clock.getDelta(), dt = Math.min(raw, 0.25); // real time, always: a slow device must not play in slow motion
     this.tuneResolution(raw);
-    if (!this.paused) this.update(dt);
+    if (!this.paused) { // long frames move in short steps, so nobody skips through a wall
+      for (let n = Math.ceil(dt / 0.034), i = 0; i < n; i++) this.update(dt / n);
+      if (this.phase === 'hide' && !this.me.locked) this.checkCover(THREE.MathUtils.clamp(raw * 120, 1.5, 14)); // an eighth of a frame, however long those are
+    }
+    this.updateHUD();
     this.render(dt);
     this.updateSound(dt);
   }
 
-  // Trade sharpness for smoothness when the GPU can't keep up, and win it back
-  // when it can. A cut that doesn't speed anything up is undone: then the limit
-  // is elsewhere (a phone in low power mode, say), and blur would buy nothing.
+  // Trade sharpness and extras for smoothness when the GPU can't keep up, and
+  // win sharpness back when it can. Each cut is measured: one that doesn't help
+  // is undone and the next is tried. If none help, the limit is elsewhere (a
+  // phone in low power mode, say), so everything is left looking its best.
   tuneResolution(raw) {
     if (raw > 0.5) return; // tab switch or a one-off stall
-    const t = this.tune ??= { avg: 1 / 60, n: 0, hold: 0, upAt: 0, rose: -1e9, max: this.renderer.getPixelRatio(), before: 0, undo: null };
-    t.avg = t.avg * 0.96 + Math.min(raw, 0.1) * 0.04;
-    if (++t.n < 75) return;
-    const now = performance.now(), pr = this.renderer.getPixelRatio(), p = this.post, w = this.world;
-    const sharp = (v) => { this.renderer.setPixelRatio(v); p?.resize(); t.n = 0; };
+    const t = this.tune ??= { sum: 0, n: 0, skip: 20, k: 0, tried: 0, hold: 0, upAt: 0, rose: -1e9, before: 0, undo: null };
+    if (t.skip > 0) { t.skip--; return; } // let a change settle before timing it
+    t.sum += raw; t.n++;
+    if (t.sum < 0.8 || t.n < 8) return;
+    const avg = t.sum / t.n, now = performance.now(), pr = this.renderer.getPixelRatio(), p = this.post, w = this.world;
+    t.sum = t.n = 0;
+    const sharp = (v) => { this.renderer.setPixelRatio(v); p?.resize(); t.skip = 6; tuned = { pr: v }; };
     if (t.before) {
-      const helped = t.avg < t.before * 0.93; t.before = 0;
-      if (!helped) { t.undo(); t.n = 0; t.wait = Math.min((t.wait || 12500) * 2, 200000); t.hold = now + t.wait; return; }
+      const helped = avg < t.before * 0.95; t.before = 0;
+      if (helped) t.tried = 0; else { t.undo(); t.k++; t.tried++; }
+      t.skip = 6;
+      if (t.tried >= (p ? 4 : 2)) { t.tried = 0; t.wait = Math.min((t.wait || 15000) * 2, 240000); t.hold = now + t.wait; }
+      if (!helped) return;
     }
-    if (t.avg > 1 / 38) {
+    if (avg > 1 / 50) {
       if (now < t.hold) return;
-      const cut = (go, undo) => { t.before = t.avg; t.undo = undo; t.n = 0; go(); };
       if (now - t.rose < 6000) t.upAt = now + 60000; else t.upAt = Math.max(t.upAt, now + 8000);
-      if (p && !this.noMirror) cut(() => { this.noMirror = true; w.stopReflecting(); }, () => { this.noMirror = false; });
-      else if (p && p.ao) cut(() => { p.ao = p.shafts = false; }, () => { p.ao = p.shafts = true; });
-      else if (pr > 1) cut(() => sharp(Math.max(1, pr - 0.25)), () => sharp(pr));
-      else if (!w.view.thin) cut(() => { w.view.thin = true; }, () => { w.view.thin = false; });
-    } else if (t.avg < 1 / 52 && pr < t.max && now > t.upAt) { t.rose = now; sharp(Math.min(t.max, pr + 0.25)); }
+      const floor = p ? 0.8 : 1, down = Math.max(floor, pr * THREE.MathUtils.clamp(Math.sqrt(1 / 58 / avg), 0.7, 0.9)); // far behind: a bigger step
+      const cuts = [
+        [p && !this.noMirror, () => { this.noMirror = true; w.stopReflecting(); }, () => { this.noMirror = false; }],
+        [pr > floor + 0.01, () => sharp(down), () => sharp(pr)],
+        [p?.ao, () => { p.ao = p.shafts = false; }, () => { p.ao = p.shafts = true; }],
+        [!w.view.thin, () => { w.view.thin = true; }, () => { w.view.thin = false; }],
+      ];
+      for (let i = 0; i < 4; i++) {
+        const [can, go, undo] = cuts[(t.k + i) % 4];
+        if (!can) { continue; }
+        t.k = (t.k + i) % 4; t.before = avg; t.undo = undo; go(); t.skip = 6; return;
+      }
+    } else if (avg < 1 / 57 && pr < this.sharpest - 0.01 && now > t.upAt) { t.rose = now; sharp(Math.min(this.sharpest, pr + 0.2)); }
+  }
+
+  // The cover meter, a little each frame: walk through the far side's lookouts.
+  checkCover(budget) {
+    const end = performance.now() + budget;
+    do { this.check ??= this.coverJob(); if (this.check.next().done) this.check = null; } while (performance.now() < end);
+  }
+  *coverJob() {
+    const w = this.world, me = { pos: this.me.feet.clone(), pose: this.myPose };
+    if (this.net && this.enemy.locked) { this.pairOK = yield* w.fairPairJob(me, this.foeSpot); return; }
+    const i = this.fairIdx = (this.fairIdx + 1) % 20;
+    if (i % 4 === 0) this.playerExposure = yield* w.exposureJob(me.pos, -this.sideSign, POSE_HEIGHTS[me.pose].head);
+    this.fairEyes[i] = yield* w.fairFromJob(me, -this.sideSign, i);
   }
 
   update(dt) {
@@ -911,19 +925,21 @@ export class Game {
         }
         break;
     }
+    this.cine?.update(dt);
+    const slow = this.cine ? this.cine.slow : 1; // the last hit plays in slow motion
     if (this.teamGroup.visible) {
       this.stormMat.uniforms.uT.value += dt;
       this.stormMat.uniforms.uMe.value.copy(this.me.feet);
     }
-    if (this.enemy.rig) this.enemy.rig.mixer.update(dt);
-    if (this.myRig) {
+    if (this.enemy.rig && this.phase !== 'hide') this.enemy.rig.mixer.update(dt * slow);
+    if (this.myRig && (this.thirdPerson || this.cine?.kind === 'bullet')) { // nobody sees it otherwise
       if (this.myRig.pose !== this.myPose) this.myRig.setPose(this.myPose);
       this.myRig.group.position.copy(this.me.feet);
       this.orientRig(this.myRig.group, this.me.feet, this.me.yaw, this.myPose);
-      this.myRig.mixer.update(dt);
+      this.myRig.mixer.update(dt * slow);
     }
+    this.settleEye(dt);
     this.updateEffects(dt);
-    this.updateHUD();
   }
 
   updateHide(dt) {
@@ -931,26 +947,31 @@ export class Game {
 
     if (!this.me.locked) {
       // Live stance: camera height follows the chosen pose immediately.
-      this.me.eyeH += (POSE_HEIGHTS[this.myPose].eye - this.me.eyeH) * Math.min(1, dt * 8);
+      this.me.eyeH += (POSE_HEIGHTS[this.myPose].eye - this.me.eyeH) * toward(9, dt);
 
       // WASD movement, clamped to this player's half. Crouching is slower;
       // prone is a crawl.
       const st = this.stick;
       const fwd = st ? st.y : (this.keys.KeyW || this.keys.ArrowUp ? 1 : 0) - (this.keys.KeyS || this.keys.ArrowDown ? 1 : 0);
       const strafe = st ? st.x : (this.keys.KeyD || this.keys.ArrowRight ? 1 : 0) - (this.keys.KeyA || this.keys.ArrowLeft ? 1 : 0);
-      if (fwd || strafe) {
-        const run = this.keys.ShiftLeft || this.keys.ShiftRight || (st && st.run);
-        const speed = (run ? 14 : 8) * POSE_SPEED[this.myPose] / Math.max(1, Math.hypot(fwd, strafe)); // no faster on diagonals
-        const sin = Math.sin(this.me.yaw), cos = Math.cos(this.me.yaw);
-        this.me.feet.x += (-sin * fwd + cos * strafe) * speed * dt;
-        this.me.feet.z += (-cos * fwd - sin * strafe) * speed * dt;
-      }
+      const run = this.keys.ShiftLeft || this.keys.ShiftRight || (st && st.run), v = this.vel, f = this.me.feet;
+      const speed = (run ? 14 : 8) * POSE_SPEED[this.myPose] / Math.max(1, Math.hypot(fwd, strafe)); // no faster on diagonals
+      const sin = Math.sin(this.me.yaw), cos = Math.cos(this.me.yaw), vx = (-sin * fwd + cos * strafe) * speed, vz = (-cos * fwd - sin * strafe) * speed;
+      // Weight: push off, glide to a stop, and keep your momentum in the air.
+      const grip = toward(this.airborne ? 2.5 : fwd || strafe ? 11 : 13, dt), x0 = f.x, z0 = f.z;
+      v.x += (vx - v.x) * grip; v.y += (vz - v.y) * grip;
+      if (!fwd && !strafe && v.length() < 0.05) v.set(0, 0);
+      f.x += v.x * dt; f.z += v.y * dt;
       const m = this.world.map;
       const lo = this.sideSign > 0 ? m.hideMinX : -m.hideMaxX;
       const hi = this.sideSign > 0 ? m.hideMaxX : -m.hideMinX;
       this.me.feet.x = THREE.MathUtils.clamp(this.me.feet.x, lo, hi);
       this.me.feet.z = THREE.MathUtils.clamp(this.me.feet.z, -m.hideDepth, m.hideDepth);
       this.world.resolveCollisions(this.me.feet, 0.6, this.me.feet.y);
+      const went = Math.hypot(f.x - x0, f.z - z0);
+      if (went < v.length() * dt * 0.98 && dt > 0) { const k = toward(20, dt); v.x += ((f.x - x0) / dt - v.x) * k; v.y += ((f.z - z0) / dt - v.y) * k; } // walls take your speed
+      const pace = this.airborne ? 0 : Math.min(1, went / Math.max(dt, 1e-4) / 14), side = v.x * cos - v.y * sin;
+      this.stride += went; this.bob += (pace - this.bob) * toward(8, dt); this.lean += (side / 14 - this.lean) * toward(7, dt);
 
       // Gravity + jump. Props are standable: land on crates, rocks, cars,
       // containers, platforms — anything solid.
@@ -961,27 +982,19 @@ export class Game {
         if (this.vy <= 0 && this.me.feet.y <= support) {
           this.me.feet.y = support;
           this.airborne = false;
+          this.dip = Math.min(0.22, -this.vy * 0.016); // knees take the landing
           this.vy = 0;
         }
       } else if (this.me.feet.y > support + 0.35) {
         this.airborne = true; // walked off an edge
         this.vy = 0;
       } else {
+        const rise = support - f.y, step = Math.sign(rise) * Math.max(0, Math.abs(rise) - went * 1.2); // a ledge, not a slope: ease the eye up it
+        this.stepOff = THREE.MathUtils.clamp(this.stepOff - step, -1.2, 1.2);
         this.me.feet.y = support;
-        if (this.keys.Space && !this.poseMenuOpen) { this.airborne = true; this.vy = 8.4; }
+        if (this.keys.Space) { this.airborne = true; this.vy = 8.4; }
       }
 
-      // Cover meter, throttled. The fairness check is heavier, so it walks
-      // through the far-side lookouts a couple at a time.
-      this.exposureCheckTimer -= dt;
-      if (this.exposureCheckTimer <= 0) {
-        this.exposureCheckTimer = 0.45;
-        if (this.net && this.enemy.locked) this.pairOK = this.legalSpot(this.mySpot);
-        else this.playerExposure = this.world.exposureCount(this.me.feet, -this.sideSign, POSE_HEIGHTS[this.myPose].head);
-      } else if (!(this.net && this.enemy.locked)) {
-        this.fairIdx = (this.fairIdx + 1) % 20;
-        this.fairEyes[this.fairIdx] = this.world.fairFrom(this.mySpot, -this.sideSign, this.fairIdx);
-      }
       if (this.phaseT <= 0) this.tryLock(true);
     }
 
@@ -1001,7 +1014,7 @@ export class Game {
 
   updateSnipe(dt) {
     // Settle into the chosen locked stance.
-    this.me.eyeH += (POSE_HEIGHTS[this.myPose].eye - this.me.eyeH) * Math.min(1, dt * 5);
+    this.me.eyeH += (POSE_HEIGHTS[this.myPose].eye - this.me.eyeH) * toward(6, dt);
 
     this.phaseT -= dt;
     // The host calls time, so both screens agree a round was a draw.
@@ -1058,6 +1071,12 @@ export class Game {
     if (this.enemy.riflePivot) this.enemy.riflePivot.rotation.x = this.enemy.pitch;
   }
 
+  // Everything the eye does on top of where the body is.
+  settleEye(dt) {
+    if (this.phase !== 'hide' || this.me.locked) { this.bob += (0 - this.bob) * toward(8, dt); this.lean += (0 - this.lean) * toward(7, dt); }
+    this.stepOff *= Math.exp(-12 * dt); this.dip *= Math.exp(-7 * dt); this.turnLag.multiplyScalar(Math.exp(-9 * dt));
+  }
+
   updateEffects(dt) {
     for (let i = this.tracers.length - 1; i >= 0; i--) {
       const t = this.tracers[i];
@@ -1083,10 +1102,11 @@ export class Game {
 
   render(dt) {
     // Scope zoom.
-    this.playerScoped = this.scopeHeld && (this.phase === 'snipe' || this.phase === 'roundEnd');
+    this.playerScoped = this.scopeHeld && (this.phase === 'snipe' || this.phase === 'roundEnd') && !this.cine;
     const third = this.thirdPerson && this.myRig && !this.playerScoped;
-    const targetFov = this.playerScoped ? ZOOM_FOVS[this.zoomIdx] : BASE_FOV;
-    this.fovCurrent += (targetFov - this.fovCurrent) * Math.min(1, dt * 12);
+    const rush = calm || this.phase !== 'hide' ? 0 : Math.max(0, this.bob - 0.6) * 14; // the view opens up a touch at a sprint
+    const targetFov = this.playerScoped ? ZOOM_FOVS[this.zoomIdx] : BASE_FOV + rush;
+    this.fovCurrent += (targetFov - this.fovCurrent) * toward(12, dt);
     if (Math.abs(this.camera.fov - this.fovCurrent) > 0.01) {
       this.camera.fov = this.fovCurrent;
       this.camera.updateProjectionMatrix();
@@ -1106,6 +1126,11 @@ export class Game {
     this.viewGun.position.lerpVectors(this.gunHipPos, this.gunAdsPos, eased);
     this.viewGun.rotation.y = this.viewGunFlip + 0.06 * (1 - eased);
     this.viewGun.rotation.x = -0.04 * eased; // tips up slightly toward the eye
+    const beat = this.stride * Math.PI / 2.3, bob = calm ? 0 : this.bob, hip = 1 - eased; // one bob per footstep
+    this.viewGun.position.x += (Math.sin(beat) * 0.022 * bob - this.turnLag.x * 0.5) * hip;
+    this.viewGun.position.y += (-Math.abs(Math.cos(beat)) * 0.024 * bob + this.turnLag.y * 0.4 - this.dip * 0.25) * hip;
+    this.viewGun.rotation.y += this.turnLag.x * hip; this.viewGun.rotation.x -= this.turnLag.y * 0.8 * hip;
+    this.viewGun.rotation.z = (-this.lean * 0.09 + Math.sin(beat) * 0.012 * bob) * hip;
     this.viewGun.visible = !third && ads < 0.75 &&
       (this.phase === 'hide' || this.phase === 'countdown' || this.phase === 'snipe');
 
@@ -1118,8 +1143,11 @@ export class Game {
       swayYaw = (Math.sin(t * 1.1) * 0.0016 + Math.sin(t * 2.3) * 0.0008) * swayScale;
       swayPitch = (Math.cos(t * 0.9) * 0.0013 + Math.sin(t * 1.9) * 0.0007) * swayScale;
     }
-    if (this.myRig) this.myRig.group.visible = third;
-    if (third) {
+    if (this.myRig) this.myRig.group.visible = third || this.cine?.kind === 'bullet';
+    if (this.cine) {
+      this.cine.frame(this.camera);
+      this.fovCurrent = this.camera.fov = this.cine.fov; this.camera.updateProjectionMatrix();
+    } else if (third) {
       // Debug chase cam: orbit behind the character (yaw only) and look AT the
       // body, so every stance stays framed regardless of aim pitch.
       this.tpBack = this.tpBack ?? 3.6;
@@ -1134,8 +1162,8 @@ export class Game {
       if (this.camera.position.y < minY) this.camera.position.y = minY;
       this.camera.lookAt(this.me.feet.x, this.me.feet.y + 0.9, this.me.feet.z);
     } else {
-      this.camera.position.set(this.me.feet.x, this.me.feet.y + this.me.eyeH, this.me.feet.z);
-      this.camera.rotation.set(this.me.pitch + swayPitch, this.me.yaw + swayYaw, 0);
+      this.camera.position.set(this.me.feet.x, this.me.feet.y + this.me.eyeH + this.stepOff - this.dip - Math.abs(Math.cos(beat)) * 0.05 * bob, this.me.feet.z);
+      this.camera.rotation.set(this.me.pitch + swayPitch, this.me.yaw + swayYaw, calm ? 0 : -this.lean * 0.018);
     }
 
     this.world.trample[0].copy(this.me.feet);
@@ -1173,6 +1201,7 @@ export class Game {
 
   destroy() {
     this.destroyed = true;
+    this.endCine();
     document.removeEventListener('keydown', this.onKeyDown);
     document.removeEventListener('keyup', this.onKeyUp);
     document.removeEventListener('mousemove', this.onMouseMove);
