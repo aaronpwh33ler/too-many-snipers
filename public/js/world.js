@@ -397,18 +397,18 @@ export function buildWorld(seed, mapId = 'canyon', level = null) {
   // ---------------- Fairness: can these two players really see each other? ----------------
   // Stricter than losClear: tests the models exactly as drawn, leaves included,
   // and keeps clear of grass-height ground between the players.
-  function clearView(from, to) {
+  function clearView(from, to, solid = false) { // solid: see through leaves
     _d.subVectors(to, from);
     const dist = _d.length(), dx = _d.x, dy = _d.y, dz = _d.z;
     // Fine steps near both players, where a small ridge can fill the view.
     for (let d = 0.3; d < dist - 0.05; d += d < 8 || dist - d < 8 ? 0.2 : 1) {
-      const t = d / dist, grass = d > 2.8 && dist - d > 2.8 ? 0.45 : 0.04; // trampled flat around both players
+      const t = d / dist, grass = d > 2.8 && dist - d > 2.8 && !solid ? 0.45 : 0.04; // trampled flat around both players
       if (getHeight(from.x + dx * t, from.z + dz * t) + grass > from.y + dy * t) return false;
     }
     ray.set(_o.copy(from), _d.divideScalar(dist)); ray.far = dist - 0.03;
     const l2 = dx * dx + dz * dz, lo = Math.min(from.y, to.y), hi = Math.max(from.y, to.y);
     for (const b of blockers) {
-      if (b.y0 > hi || b.y1 < lo || !nearSeg(b, from.x, from.z, dx, dz, l2)) continue;
+      if ((solid && b.penetrable) || b.y0 > hi || b.y1 < lo || !nearSeg(b, from.x, from.z, dx, dz, l2)) continue;
       for (const m of b.look) if (ray.intersectObject(m, false).length) return false;
       if (!b.penetrable) continue;
       // Leaves sway: a gap only counts if it stays open when they move.

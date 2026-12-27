@@ -36,13 +36,15 @@ export class Ragdoll {
     rig.limp = true; rig.group.updateMatrixWorld(true);
     this.saved = Object.values(bones).map((o) => [o, o.quaternion.clone(), o.position.clone()]);
     const flat = dir.clone().setY(0).normalize();
-    this.p = {};
+    // With a hill at their back they go up and over it, not into it.
+    const o = rig.group.position, high = world.supportHeight(o.x + flat.x * 1.5, o.z + flat.z * 1.5, o.y) - world.supportHeight(o.x, o.z, o.y), loft = THREE.MathUtils.clamp(high * 4, 0, 4);
+    this.p = {}; this.down = new V(); this.touch = 0;
     for (const [k, [n, r, w]] of Object.entries(POINTS)) {
       const x = bones[n].getWorldPosition(new V()), d = x.distanceTo(at), hit = Math.exp(-((d / 0.42) ** 2));
-      // A bullet staggers a body, it doesn't throw one: a sharp knock where it
-      // struck, a lean for the rest, and gravity does what follows.
-      const v = dir.clone().multiplyScalar(0.35 + 3.4 * hit).addScaledVector(flat, 0.35);
-      if (/Hip|hips/.test(k)) v.multiplyScalar(0.7); if (/Knee|Foot|Toe/.test(k)) v.multiplyScalar(0);
+      // Movie physics: the bullet picks them up and throws them. What it struck
+      // leads and the legs trail, so they turn over in the air.
+      const v = dir.clone().multiplyScalar(2.2 + 5.5 * hit).addScaledVector(flat, 2); v.y += 2.3 + 1.3 * hit + loft;
+      if (/Knee|Foot|Toe/.test(k)) v.multiplyScalar(0.55);
       this.p[k] = { x, v, r, w: 1 / w, was: x.clone() };
     }
     const P = this.p, len = (i, j) => P[i].x.distanceTo(P[j].x);
@@ -50,9 +52,9 @@ export class Ragdoll {
     this.apart = [...APART.map(([i, k, j, s]) => [P[i], P[j], Math.min(len(i, j), (len(i, k) + len(k, j)) * s)]), ...GAPS.map(([i, j, d]) => [P[i], P[j], Math.min(d, len(i, j))])];
     this.hinges = [['lHip', 'lKnee', 'lFoot', 1, 'pelvis', 0], ['rHip', 'rKnee', 'rFoot', 1, 'pelvis', 0], ['lArm', 'lElbow', 'lHand', -1, 'chest', 0.02], ['rArm', 'rElbow', 'rHand', -1, 'chest', 0.02], ['hips', 'waist', 'neck', -1, 'chest', 0.05], ['waist', 'neck', 'head', -1, 'chest', 0.05]]
       .map(([i, k, j, sign, part, give]) => { const h = { i, k, j, sign, part, give, past: 0 }; h.past = Math.max(0, -this.bent(h) - give); return h; });
-    // Legs hold for a moment, one longer than the other, then give way.
+    // Legs go limp almost at once, one just before the other.
     const lead = dir.x * (P.lHip.x.x - P.rHip.x.x) + dir.z * (P.lHip.x.z - P.rHip.x.z) > 0;
-    this.legs = [['lHip', 'lKnee', 'lFoot', lead ? 0.5 : 0.34], ['rHip', 'rKnee', 'rFoot', lead ? 0.34 : 0.5]].map(([i, k, j, hold]) => { const e = [P[i], P[j], 0]; this.apart.push(e); return { e, hold, stood: len(i, j), least: (len(i, k) + len(k, j)) * 0.42 }; });
+    this.legs = [['lHip', 'lKnee', 'lFoot', lead ? 0.16 : 0.1], ['rHip', 'rKnee', 'rFoot', lead ? 0.1 : 0.16]].map(([i, k, j, hold]) => { const e = [P[i], P[j], 0]; this.apart.push(e); return { e, hold, stood: len(i, j), least: (len(i, k) + len(k, j)) * 0.42 }; });
     this.floorY = Math.min(P.lFoot.x.y, P.rFoot.x.y, P.hips.x.y);
     for (const q of Object.values(P)) q.sunk = Math.max(0, world.supportHeight(q.x.x, q.x.z, Math.min(q.x.y, this.floorY + 0.35)) + q.r - q.x.y); // a boot already in the hillside eases out of it
     this.base = { pelvis: this.pelvis(new Q()), chest: this.chest(new Q()) };
@@ -72,22 +74,36 @@ export class Ragdoll {
     let top = this.rig.group; while (top.parent) top = top.parent;
     top.attach(g); g.updateMatrixWorld(true);
     const at = g.getWorldPosition(new V()), fore = new V(0, 0, -1).applyQuaternion(g.getWorldQuaternion(new Q())), half = 0.62, up = new V(0, 1, 0);
-    const side = new V().crossVectors(dir, up).normalize(), end = (s) => ({ x: at.clone().addScaledVector(fore, half * s), was: new V(), r: 0.05, w: 1, v: dir.clone().multiplyScalar(s > 0 ? 0.1 : 1).addScaledVector(up, s > 0 ? 0.5 : 0.9).addScaledVector(side, s > 0 ? 0.9 : 0.3) });
-    this.g = { o: g, tip: end(1), butt: end(-1), half, dir: fore, q: g.quaternion.clone(), roll: 2.5 };
+    const side = new V().crossVectors(dir, up).normalize(), end = (s) => ({ x: at.clone().addScaledVector(fore, half * s), was: new V(), r: 0.05, w: 1, v: dir.clone().multiplyScalar(s > 0 ? 0.8 : 3).addScaledVector(up, s > 0 ? 3.8 : 2.2).addScaledVector(side, s > 0 ? 1.7 : 0.5) });
+    this.g = { o: g, tip: end(1), butt: end(-1), half, dir: fore, q: g.quaternion.clone(), roll: 5 };
   }
 
   update(dt) {
     this.left = Math.min(this.left + dt, 0.1);
-    while (this.left >= STEP) { this.left -= STEP; this.t += STEP; if (this.t < 6) this.step(); }
+    while (this.left >= STEP) { this.left -= STEP; this.t += STEP; if (this.t < 9) this.step(); }
     this.poseBones();
   }
   fall(p, drag) { p.was.copy(p.x); p.v.y -= 9.8 * STEP; p.v.multiplyScalar(1 - drag * STEP); p.x.addScaledVector(p.v, STEP); }
   ground(p) {
     const w = this.world, x = p.x, y = w.supportHeight(x.x, x.z, Math.min(x.y, this.floorY + 0.35)) + p.r - (p.sunk || 0) * Math.max(0, 1 - this.t);
     if (x.y >= y) return;
-    const deep = y - x.y; x.y += Math.min(deep, 0.06);
-    // Rough ground grips: what slides along it stops soon.
-    const k = 0.13 + Math.min(0.3, deep * 8); x.x += (p.was.x - x.x) * k; x.z += (p.was.z - x.z) * k; p.down = true;
+    // Pushed out square to the slope, so a hillside carries them down it.
+    const e = 0.25, ground = w.getHeight ? w.getHeight(x.x, x.z) : y, onProp = y - p.r > ground + 0.06;
+    let nx, nz;
+    if (onProp) { // a rock's slope costs more to find, so remember it until they've moved
+      const c = p.lie; if (!c || Math.hypot(c.x - x.x, c.z - x.z) > 0.12) {
+        const g = 0.3, q = (dx, dz) => w.supportHeight(x.x + dx, x.z + dz, x.y + 0.6);
+        p.lie = { x: x.x, z: x.z, nx: THREE.MathUtils.clamp((q(-g, 0) - q(g, 0)) / (2 * g), -1.2, 1.2), nz: THREE.MathUtils.clamp((q(0, -g) - q(0, g)) / (2 * g), -1.2, 1.2) };
+      }
+      ({ nx, nz } = p.lie);
+    } else {
+      const h = (dx, dz) => (w.getHeight || w.supportHeight)(x.x + dx, x.z + dz, x.y);
+      nx = THREE.MathUtils.clamp((h(-e, 0) - h(e, 0)) / (2 * e), -1.2, 1.2); nz = THREE.MathUtils.clamp((h(0, -e) - h(0, e)) / (2 * e), -1.2, 1.2);
+    }
+    const n2 = 1 + nx * nx + nz * nz;
+    const deep = Math.min(y - x.y, 0.06) / n2; x.x += nx * deep; x.y += deep; x.z += nz * deep;
+    // Ground grips by how hard it is pressed: flat ground stops them, a steep bank doesn't.
+    const sx = x.x - p.was.x, sz = x.z - p.was.z, slide = Math.hypot(sx, sz), grip = Math.min(1, (0.00003 + deep * THREE.MathUtils.clamp(0.36 - Math.sqrt(n2 - 1) * 0.6, 0.17, 0.32)) / (slide || 1)); x.x -= sx * grip; x.z -= sz * grip; p.down = true; p.bank = Math.sqrt(n2 - 1); this.down.x += nx; this.down.z += nz; this.touch++;
   }
   step() {
     const all = Object.values(this.p), pull = (i, j, d, push) => {
@@ -96,7 +112,14 @@ export class Ragdoll {
     };
     for (const l of this.legs) { const k = THREE.MathUtils.clamp(this.t / l.hold, 0, 1); l.e[2] = Math.max(Math.min(l.least, l.stood), l.stood * (0.99 - 0.65 * k * k)); }
     // Joints have friction: a limb is dragged along by its neighbour, it doesn't flail.
-    for (const [i, j] of this.sticks) { const k = 7 * STEP, m = i.w + j.w; a.subVectors(j.v, i.v); i.v.addScaledVector(a, k * i.w / m); j.v.addScaledVector(a, -k * j.w / m); }
+    for (const [i, j] of this.sticks) { const k = 2.5 * STEP, m = i.w + j.w; a.subVectors(j.v, i.v); i.v.addScaledVector(a, k * i.w / m); j.v.addScaledVector(a, -k * j.w / m); }
+    // On a bank the upper side keeps going over the lower: head over heels, or like a log.
+    if (this.touch) {
+      const nx = this.down.x / this.touch, nz = this.down.z / this.touch, bank = Math.hypot(nx, nz);
+      if (bank > 0.16) { let mid = 0; for (const p of all) mid += p.x.y + p.x.x * nx + p.x.z * nz; mid /= all.length; for (const p of all) { const k = 9.8 * STEP * (1 + 1.2 * Math.max(0, 1.5 - this.p.hips.v.length())) * (0.25 + 6 * (p.x.y + p.x.x * nx + p.x.z * nz - mid)); p.v.x += nx * k; p.v.z += nz * k; } }
+    }
+    this.down.set(0, 0, 0); this.touch = 0;
+    if (this.world.getHeight) this.floorY = Math.max(this.floor0 ??= this.floorY, this.world.getHeight(this.p.hips.x.x, this.p.hips.x.z)); // thrown uphill, they land on what's up there
     for (const p of all) { p.down = false; this.fall(p, 0.3); }
     for (let n = 0; n < 7; n++) {
       for (const [i, j, d] of this.sticks) pull(i, j, d, false);
@@ -105,8 +128,10 @@ export class Ragdoll {
       for (const p of all) this.ground(p);
     }
     for (const k of ['hips', 'neck']) { const p = this.p[k], x = p.x.x, z = p.x.z; this.world.resolveCollisions(p.x, 0.16, Math.max(p.x.y - 0.3, this.floorY)); if (x !== p.x.x || z !== p.x.z) { p.v.x *= 0.5; p.v.z *= 0.5; } }
-    const still = this.t > 1 ? Math.min(40, (this.t - 1) * 30) : 0; // come to rest rather than twitch
-    for (const p of all) { p.v.subVectors(p.x, p.was).divideScalar(STEP); p.v.multiplyScalar(1 - ((p.down ? 2 : 0) + (this.landed ? still : 0)) * STEP); p.v.clampLength(0, 7); }
+    // Settle only once they have really stopped; a steep bank keeps them going.
+    const pace = this.p.hips.v.length() + this.p.neck.v.length(), bank = Math.max(this.p.hips.bank || 0, this.p.neck.bank || 0);
+    this.calm = this.landed && pace < (bank > 0.18 ? 0.3 : 1) && this.t > (bank > 0.18 ? 2.6 : 0.8) ? Math.min(1.2, (this.calm || 0) + STEP) : 0; const still = this.calm * 32 + Math.max(0, this.t - 5.5) ** 2 * 5; // and come to rest before the simulation ends // come to rest rather than twitch
+    for (const p of all) { p.v.subVectors(p.x, p.was).divideScalar(STEP); p.v.multiplyScalar(1 - ((p.down ? THREE.MathUtils.clamp(1.6 - bank * 3.6, 0.45, 1.1) + Math.max(0, pace - 9) * 0.35 : 0) + still) * STEP); p.v.clampLength(0, 12); }
     if (!this.landed && (this.p.hips.down || this.p.neck.down || this.p.waist.down)) { this.landed = true; this.onLand?.(); }
     const g = this.g; if (!g) return;
     for (const e of [g.tip, g.butt]) { e.down = false; this.fall(e, 0.2); }

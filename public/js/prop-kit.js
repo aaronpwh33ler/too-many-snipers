@@ -201,6 +201,8 @@ export function gableGeo(w, h, d, tile = 2) {
 
 // Foliage keeps its authored normals on both faces; the stock double-sided
 // path flips them, which speckles leaf cards with black.
+// Distance from the kill camera to the body it is watching; 0 the rest of the time.
+export const cutaway = { value: 0 };
 export function softFoliage(mat, sway = 0) {
   if (mat.map) mat.alphaToCoverage = true; // smooth leaf edges instead of a hard, shimmering cut
   mat.onBeforeCompile = (sh) => {
@@ -209,10 +211,16 @@ export function softFoliage(mat, sway = 0) {
       'vec3 normal = normalize( vNormal );\nvec3 nonPerturbedNormal = normal;');
     // Mipmaps wash alpha out; keep the same share of leaf at every distance.
     if (mat.map) sh.fragmentShader = sh.fragmentShader.replace('#include <alphatest_fragment>', 'diffuseColor.a = smoothstep(0., 1., (diffuseColor.a - mix(.5, .3, smoothstep(12., 70., length(vViewPosition) * uZoom))) / max(fwidth(diffuseColor.a), .001) + .5);\nif (diffuseColor.a < .02) discard;').replace('#include <opaque_fragment>', 'gl_FragColor = vec4(outgoingLight, diffuseColor.a);'); // alpha feeds the edge smoothing
+    sh.uniforms.uCut = cutaway;
+    sh.fragmentShader = 'uniform float uCut;\n' + sh.fragmentShader.replace('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>
+      if (uCut > 0. && vViewPosition.z < uCut - .5) { // leaves in front of the kill camera melt away
+        float open = max(1. - smoothstep(.75, 1.25, length(vViewPosition.xy) / (.35 + 1.5 * vViewPosition.z / uCut)), 1. - smoothstep(.9, 1.6, vViewPosition.z));
+        if (open > fract(52.98 * fract(dot(gl_FragCoord.xy, vec2(.0671, .00584)))) + .001) discard;
+      }`);
     if (sway) addSway(sh, sway);
     addTranslucency(sh);
   };
-  mat.customProgramCacheKey = () => 'foliage3' + sway + !!mat.map;
+  mat.customProgramCacheKey = () => 'foliage4' + sway + !!mat.map;
   return mat;
 }
 // Subsurface scattering for leaves: sunlight that enters the far side of a thin

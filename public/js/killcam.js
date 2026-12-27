@@ -3,11 +3,14 @@
 import * as THREE from 'three';
 import * as sfx from './audio.js';
 import { POSE_HEIGHTS } from './soldier.js';
+import { cutaway } from './prop-kit.js';
 
-export const ROUND_BULLET_TIME = 4.4, BULLET_TIME = 5;
+export const ROUND_BULLET_TIME = 5.6, BULLET_TIME = 6.2;
 const LAUNCH = 0.4, FLIGHT = 0.55, ARRIVE = 0.13, IMPACT = LAUNCH + FLIGHT + ARRIVE;
 const UP = new THREE.Vector3(0, 1, 0);
 const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+// closer, higher, round to the side: what the camera tries when its view is blocked
+const VIEWS = [[1, 0.8, 0], [0.75, 0.5, 0], [1, 0.5, 0.5], [1, 0.5, -0.5], [0.75, 1.4, 0], [0.8, 0.6, 1], [0.8, 0.6, -1], [0.5, 1, 0], [1, 2.4, 0], [0.8, 1, 1.7], [0.8, 1, -1.7], [0.55, 1.8, 0]];
 const clamp = THREE.MathUtils.clamp, ease = (t) => { t = clamp(t, 0, 1); return t * t * t * (t * (t * 6 - 15) + 10); };
 
 function bulletMesh() {
@@ -133,12 +136,24 @@ export class KillCam {
     } else { // it lands
       const k = Math.max(0, t - IMPACT), r = this.hitCam.clone().sub(this.to), settle = ease(k / 1.5), kick = this.hit ? Math.exp(-k * 8) : 0;
       const body = this.game.rag;
-      // Keep the body in the middle of the picture, a beat behind it.
-      this.eyeOn ??= this.to.clone(); if (body && this.hit) this.eyeOn.lerp(new THREE.Vector3().addVectors(body.p.neck.x, body.p.hips.x).multiplyScalar(0.5), 0.12);
-      const follow = this.eyeOn.clone().sub(this.to).multiplyScalar(0.8); follow.y *= 0.7;
-      cam.position.copy(this.to).add(follow).add(r.applyAxisAngle(UP, k * 0.05).multiplyScalar(1 - 0.1 * (this.hit ? 1 - kick : 0) + 0.16 * settle));
-      cam.position.y = Math.max(cam.position.y, this.game.world.getHeight(cam.position.x, cam.position.z) + 0.6);
-      cam.lookAt(this.eyeOn);
+      // Chase the body wherever it goes, a beat behind it.
+      const now = this.t, h = Math.max(0, now - (this.seen ?? now)); this.seen = now;
+      this.eyeOn ??= this.to.clone();
+      if (body && this.hit) this.eyeOn.lerp(new THREE.Vector3().addVectors(body.p.neck.x, body.p.hips.x).multiplyScalar(0.5), 1 - Math.exp(-h * 9));
+      const w = this.game.world, gone = this.eyeOn.clone().sub(this.to), run = clamp(Math.hypot(gone.x, gone.z) / 6, 0, 1);
+      const base = this.to.clone().addScaledVector(gone, 0.8 + 0.2 * run); r.applyAxisAngle(UP, k * 0.05).multiplyScalar(1 - 0.1 * (this.hit ? 1 - kick : 0) + 0.16 * settle + 0.2 * run);
+      const place = ([near, up, turn], out) => { out.copy(r).applyAxisAngle(UP, turn).multiplyScalar(near).add(base); out.y = Math.max(out.y + up, w.getHeight(out.x, out.z) + 0.6); return out; };
+      this.angle ??= [1, 0, 0]; this.want ??= this.angle.slice();
+      if (now > (this.recheck ?? 0) && this.hit) { // something in the way: the nearest angle that sees them
+        this.recheck = now + 0.12; const p = new THREE.Vector3(), q = new THREE.Vector3(), t0 = this.want[2];
+        // Both ways, so it can't sit inside a rock, and with room either side.
+        const sees = (v) => { place(v, p); if (!w.clearView(p, this.eyeOn, true) || !w.clearView(this.eyeOn, p, true)) return false; q.subVectors(this.eyeOn, p).cross(UP).setLength(0.5); return w.clearView(p.add(q), this.eyeOn, true) && w.clearView(p.addScaledVector(q, -2), this.eyeOn, true); };
+        if (!sees(this.want)) this.want = VIEWS.map(([n, u, a]) => [n, u, t0 + a]).find(sees) || this.want;
+      }
+      for (let i = 0; i < 3; i++) this.angle[i] += (this.want[i] - this.angle[i]) * (1 - Math.exp(-h * 6));
+      place(this.angle, cam.position);
+      cutaway.value = this.hit ? cam.position.distanceTo(this.eyeOn) : 0;
+      cam.lookAt(this.eyeOn.x, this.eyeOn.y - 0.3 * settle, this.eyeOn.z); // clear of the title
       this.fov = 50 - 9 * kick + 4 * settle; jolt(calm ? 0 : 0.17 * kick);
     }
   }
@@ -151,6 +166,7 @@ export class KillCam {
     a.copy(this.game.camera.position); a.y = w.getHeight(a.x, a.z); b.copy(body); b.y = w.getHeight(b.x, b.z);
   }
   dispose() {
+    cutaway.value = 0;
     for (const o of this.own) { this.game.scene.remove(o); if (!o.isSprite) o.geometry.dispose(); o.material.dispose(); }
     document.body.classList.remove('cine');
   }
