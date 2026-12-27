@@ -13,7 +13,7 @@ import { Post } from './post.js';
 import { addRim } from './prop-kit.js';
 import * as sfx from './audio.js';
 import { Ragdoll } from './ragdoll.js';
-import { KillCam, REVEAL_TIME, BULLET_TIME } from './killcam.js';
+import { KillCam, ROUND_BULLET_TIME, BULLET_TIME } from './killcam.js';
 
 const HIDE_TIME = 30;
 const SNIPE_TIME = 150; // stalemate cap — if nobody scores, the round is a draw
@@ -229,13 +229,6 @@ export class Game {
     grad.addColorStop(1, 'rgba(255,220,120,0)');
     g.fillStyle = grad; g.fillRect(0, 0, 64, 64);
     this.glintTexture = new THREE.CanvasTexture(glintCanvas);
-
-    const markCanvas = document.createElement('canvas');
-    markCanvas.width = markCanvas.height = 64;
-    g = markCanvas.getContext('2d');
-    g.fillStyle = '#e04a3a';
-    g.beginPath(); g.moveTo(10, 8); g.lineTo(54, 8); g.lineTo(32, 48); g.closePath(); g.fill();
-    this.markerTexture = new THREE.CanvasTexture(markCanvas);
   }
 
   spawnSprite(texture, pos, scale, ttl, additive = true) {
@@ -572,34 +565,17 @@ export class Game {
     this.showKill(iWon, hitPoint);
   }
 
-  // What each player watches after a hit. The last shot of a match rides the
-  // bullet; before that, the loser is shown where it came from.
+  // Both players watch every hit the same way: out of the barrel, across the
+  // valley with the bullet, and into whoever it found.
   showKill(iWon, hitPoint = null) {
-    const last = Math.max(this.score.me, this.score.foe) >= this.scoreToWin, foe = this.enemy, metres = Math.round(this.camera.position.distanceTo(foe.pos));
+    const last = Math.max(this.score.me, this.score.foe) >= this.scoreToWin, foe = this.enemy, metres = Math.round(this.me.feet.distanceTo(foe.pos));
     this.endCine();
     const me = { feet: this.me.feet.clone(), pose: this.myPose, rig: this.myRig }, them = { feet: foe.pos.clone(), pose: foe.pose, rig: foe.rig };
-    if (iWon && !last) {
-      this.phaseT = this.net ? REVEAL_TIME : ROUND_END_TIME;
-      sfx.confirmHit(); sfx.roundWon(); this.hud.hit();
-      this.drop(foe.rig, hitPoint || foe.pos.clone().add(new THREE.Vector3(0, 1.2, 0)), this.camera.position);
-      this.banner('Target down', `${metres} metres`, 3, 'good');
-      this.spawnSprite(this.markerTexture, foe.pos.clone().add(new THREE.Vector3(0, 3.2, 0)), 2.5, ROUND_END_TIME, false);
-      this.updateScoreHUD();
-      return;
-    }
     if (!iWon) { // turn them to face the shot they just took
       foe.yaw = Math.atan2(foe.pos.x - this.me.feet.x, foe.pos.z - this.me.feet.z);
       this.orientRig(foe.group, foe.pos, foe.yaw, foe.pose); foe.group.updateMatrixWorld(true);
     }
-    if (!last) {
-      this.phaseT = REVEAL_TIME;
-      sfx.roundLost(); this.hud.hurt();
-      this.banner('You got sniped', '', 1.6, 'bad');
-      this.cine = new KillCam(this, 'reveal', { from: foe.muzzle.getWorldPosition(new THREE.Vector3()), to: this.camera.position, shooter: them, victim: me });
-      this.updateScoreHUD();
-      return;
-    }
-    this.phaseT = BULLET_TIME;
+    this.phaseT = last ? BULLET_TIME : ROUND_BULLET_TIME;
     $('bannerBox').classList.remove('on');
     if (this.myRig) { // step out of your own eyes
       this.myRig.setPose(this.myPose); this.myRig.update(0.6);
@@ -610,7 +586,8 @@ export class Game {
     this.world.sun.shadow.needsUpdate = true;
     const mine = this.myRig ? this.myRig.muzzle.getWorldPosition(new THREE.Vector3()) : this.camera.position.clone();
     const chest = this.me.feet.clone(); chest.y += POSE_HEIGHTS[this.myPose].head * 0.8;
-    this.cine = new KillCam(this, 'bullet', {
+    const title = last ? (iWon ? 'Match won' : 'Match lost') : iWon ? 'Target down' : 'You got sniped';
+    this.cine = new KillCam(this, {
       from: iWon ? mine : foe.muzzle.getWorldPosition(new THREE.Vector3()), to: iWon ? hitPoint || foe.pos.clone().add(new THREE.Vector3(0, POSE_HEIGHTS[foe.pose].head * 0.8, 0)) : chest,
       shooter: iWon ? me : them, victim: iWon ? them : me,
       onImpact: () => {
@@ -618,7 +595,7 @@ export class Game {
         this.drop(iWon ? foe.rig : this.myRig, this.cine.to, this.cine.from);
         this.updateScoreHUD();
       },
-      onFall: () => this.banner(iWon ? 'Match won' : 'Match lost', `${metres} metre shot`, 3, iWon ? 'good' : 'bad'),
+      onFall: () => this.banner(title, `${metres} metre shot`, 3, iWon ? 'good' : 'bad'),
     });
   }
   // The bullet takes them off their feet.
@@ -940,7 +917,7 @@ export class Game {
     }
     this.rag?.update(dt);
     if (this.enemy.rig && !this.enemy.rig.limp && this.phase !== 'hide') this.enemy.rig.update(dt);
-    if (this.myRig && !this.myRig.limp && (this.thirdPerson || this.cine?.kind === 'bullet')) { // nobody sees it otherwise
+    if (this.myRig && !this.myRig.limp && (this.thirdPerson || this.cine)) { // nobody sees it otherwise
       if (this.myRig.pose !== this.myPose) this.myRig.setPose(this.myPose);
       this.myRig.group.position.copy(this.me.feet);
       this.orientRig(this.myRig.group, this.me.feet, this.me.yaw, this.myPose);
@@ -1154,7 +1131,7 @@ export class Game {
       swayYaw = (Math.sin(t * 1.1) * 0.0016 + Math.sin(t * 2.3) * 0.0008) * swayScale;
       swayPitch = (Math.cos(t * 0.9) * 0.0013 + Math.sin(t * 1.9) * 0.0007) * swayScale;
     }
-    if (this.myRig) this.myRig.group.visible = third || this.cine?.kind === 'bullet';
+    if (this.myRig) this.myRig.group.visible = third || !!this.cine;
     if (this.cine) {
       this.cine.frame(this.camera);
       this.fovCurrent = this.camera.fov = this.cine.fov; this.camera.updateProjectionMatrix();

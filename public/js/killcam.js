@@ -1,13 +1,12 @@
-// The camera after a kill. 'reveal' shows the loser where the shot came from.
-// 'bullet' closes the match: ride the round from the muzzle to the target.
-// All of it plays at full speed.
+// The camera after a kill: ride the round from the muzzle to whoever it hit.
+// It opens on the shooter, so the loser sees where it came from. Full speed.
 import * as THREE from 'three';
 import * as sfx from './audio.js';
 import { POSE_HEIGHTS } from './soldier.js';
 
-export const REVEAL_TIME = 5.6, BULLET_TIME = 5;
+export const ROUND_BULLET_TIME = 4.4, BULLET_TIME = 5;
 const LAUNCH = 0.4, FLIGHT = 0.55, ARRIVE = 0.13, IMPACT = LAUNCH + FLIGHT + ARRIVE;
-const $ = (id) => document.getElementById(id), UP = new THREE.Vector3(0, 1, 0);
+const UP = new THREE.Vector3(0, 1, 0);
 const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
 const clamp = THREE.MathUtils.clamp, ease = (t) => { t = clamp(t, 0, 1); return t * t * t * (t * (t * 6 - 15) + 10); };
 
@@ -33,14 +32,12 @@ function puffTex() {
 
 export class KillCam {
   // shooter / victim: { feet, pose, rig, yaw }. from, to: the bullet's path.
-  constructor(game, kind, { from, to, shooter, victim, onImpact, onFall }) {
-    Object.assign(this, { game, kind, from: from.clone(), to: to.clone(), shooter, victim, onImpact, onFall, t: 0, fov: 70, hit: false, bits: [], own: [] });
-    this.eye = game.camera.position.clone(); this.q0 = game.camera.quaternion.clone(); this.fov0 = game.camera.fov;
-    this.pos = this.eye.clone(); this.look = this.to.clone(); this.roll = 0;
+  constructor(game, { from, to, shooter, victim, onImpact, onFall }) {
+    Object.assign(this, { game, from: from.clone(), to: to.clone(), shooter, victim, onImpact, onFall, t: 0, fov: 70, hit: false, bits: [], own: [] });
     this.dir = this.to.clone().sub(this.from); this.dist = this.dir.length(); this.dir.normalize();
     this.side = new THREE.Vector3().crossVectors(this.dir, UP).normalize();
     document.body.classList.add('cine');
-    if (kind === 'bullet') this.setupBullet(); else this.setupReveal();
+    this.setup();
   }
 
   // The spot around `target` with the least in the way, there and at any `also`
@@ -59,34 +56,7 @@ export class KillCam {
 
   chest(who, k = 0.72) { return who.feet.clone().addScaledVector(UP, POSE_HEIGHTS[who.pose].head * k); }
 
-  // ---------------- "They shot you from here" ----------------
-  setupReveal() {
-    this.goal = this.chest(this.shooter);
-    const back = this.eye.clone().sub(this.goal).setY(0).normalize();
-    this.close = this.viewOf(this.goal, back, 4.6, [0.45, -0.45, 0.8, -0.8, 0.1, 1.3, -1.3]);
-    this.faceQ = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().lookAt(this.eye, this.goal, UP));
-    this.tight = clamp(THREE.MathUtils.radToDeg(2 * Math.atan(5.5 / this.dist)), 3.5, 40); // they fill about a third of the view
-    $('spotDist').textContent = `${Math.round(this.dist)} metres, ${{ stand: 'standing', crouch: 'crouching', prone: 'prone' }[this.shooter.pose]}`;
-  }
-  reveal(cam) {
-    const t = this.t, turn = ease((t - 0.45) / 0.9), fly = ease((t - 2.5) / 1.3);
-    const slump = ease(t / 0.45) * (1 - turn);
-    if (!fly) {
-      cam.position.copy(this.eye); cam.position.y -= slump * 0.35;
-      cam.quaternion.slerpQuaternions(this.q0, this.faceQ, turn); cam.rotateZ(slump * 0.35);
-      this.fov = THREE.MathUtils.lerp(this.fov0, this.tight, ease((t - 0.95) / 0.8));
-    } else {
-      cam.position.lerpVectors(this.eye, this.close, fly); cam.position.y += Math.sin(fly * Math.PI) * Math.min(14, this.dist * 0.07);
-      const drift = Math.max(0, t - 3.6) * 0.12; cam.position.addScaledVector(this.side, drift * fly);
-      cam.position.y = Math.max(cam.position.y, this.game.world.getHeight(cam.position.x, cam.position.z) + 0.35);
-      cam.lookAt(this.goal);
-      this.fov = THREE.MathUtils.lerp(this.tight, 46, Math.min(1, fly * 1.6));
-    }
-    this.label = turn > 0.9;
-  }
-
-  // ---------------- The last shot ----------------
-  setupBullet() {
+  setup() {
     const g = this.game, w = g.world, glow = (color, opacity) => new THREE.MeshBasicMaterial({ color, transparent: true, opacity, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending });
     for (const x of [...g.tracers, ...g.effects]) { x.ttl = 0; (x.obj || x.line).visible = false; } // sized to be seen from across the map
     this.bullet = bulletMesh(); this.add(this.bullet);
@@ -99,7 +69,7 @@ export class KillCam {
     // Beside the target, so the body is thrown across the frame.
     this.front = this.dir.clone().negate().setY(0).normalize();
     // It has to see where they'll land, too.
-    const land = [0.7, 1.4].map((d) => { const q = this.victim.feet.clone().addScaledVector(this.front, -d); q.y = w.supportHeight(q.x, q.z, q.y + 0.5) + 0.35; return q; });
+    const land = [0.35, 1].map((d) => { const q = this.victim.feet.clone().addScaledVector(this.front, -d); q.y = w.supportHeight(q.x, q.z, q.y + 0.5) + 0.35; return q; });
     this.hitCam = this.viewOf(this.to, this.front, 3.1, [1.05, -1.05, 1.35, -1.35, 0.7, -0.7, 0.35, -0.35, 1.7, -1.7], land);
     this.low = this.chest(this.victim, 0.35); this.low.y = Math.min(this.low.y, this.victim.feet.y + 0.35);
     this.blast(this.from, this.dir, 1);
@@ -173,24 +143,15 @@ export class KillCam {
     }
   }
 
-  update(dt) { this.t += dt; if (this.kind === 'bullet') this.ride(dt); }
-  frame(cam) {
-    if (this.kind === 'bullet') { if (this.at) this.film(cam); } else this.reveal(cam);
-    cam.updateMatrixWorld();
-    const el = $('spot'); el.classList.toggle('hidden', !this.label);
-    if (this.label) {
-      cam.fov = this.fov; cam.updateProjectionMatrix();
-      const p = this.shooter.feet.clone().addScaledVector(UP, POSE_HEIGHTS[this.shooter.pose].head + 0.35).project(cam);
-      el.style.transform = `translate(${((p.x + 1) / 2 * innerWidth).toFixed(1)}px, ${Math.max(90, (1 - p.y) / 2 * innerHeight).toFixed(1)}px)`;
-    }
-  }
+  update(dt) { this.t += dt; this.ride(dt); }
+  frame(cam) { this.film(cam); cam.updateMatrixWorld(); }
   // Grass lies down where the camera and the body are.
   flatten([a, b]) {
-    const w = this.game.world, body = this.kind === 'bullet' ? this.eyeOn || this.victim.feet : this.shooter.feet;
+    const w = this.game.world, body = this.eyeOn || this.victim.feet;
     a.copy(this.game.camera.position); a.y = w.getHeight(a.x, a.z); b.copy(body); b.y = w.getHeight(b.x, b.z);
   }
   dispose() {
     for (const o of this.own) { this.game.scene.remove(o); if (!o.isSprite) o.geometry.dispose(); o.material.dispose(); }
-    $('spot').classList.add('hidden'); document.body.classList.remove('cine');
+    document.body.classList.remove('cine');
   }
 }

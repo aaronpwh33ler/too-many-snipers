@@ -125,9 +125,6 @@ button { cursor: pointer; background: none; border: 0; }
 #bars i { position: fixed; left: 0; right: 0; height: 9vh; background: #0b0c08; z-index: 9; transition: transform .45s cubic-bezier(.2, .8, .2, 1); pointer-events: none; }
 #bars i:first-child { top: 0; transform: translateY(-101%); } #bars i:last-child { bottom: 0; transform: translateY(101%); } .cine #bars i { transform: none; }
 .cine #hud > :not(#bannerBox), .cine #touch, .cine #scope { display: none; } .cine #bannerBox { top: auto; bottom: 10vh; background: none; text-shadow: 0 2px 10px #000; }
-#spot { position: fixed; top: 0; left: 0; width: 0; z-index: 12; pointer-events: none; text-shadow: 0 1px 4px #000; color: var(--bone); }
-#spot span { position: absolute; left: 0; transform: translateX(-50%); white-space: nowrap; } #spot span { bottom: 18px; font-size: 19px; font-weight: 500; }
-#spot::after { content: ''; position: absolute; left: -9px; bottom: 2px; border: 9px solid transparent; border-top: 11px solid #ff6a54; border-bottom: 0; }
 
 /* ---------- Cards ---------- */
 .veil { background: rgba(10, 11, 8, .62); backdrop-filter: blur(5px); display: grid; place-items: center; }
