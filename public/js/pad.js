@@ -16,7 +16,7 @@ const NAMES = {
 const kindOf = (id) => /054c|dualsense|dualshock|playstation|^wireless controller/i.test(id) ? 'play' : /057e|nintendo|joy-?con|switch/i.test(id) ? 'switch' : 'xbox';
 const chip = (k, label) => `<span><kbd>${NAMES[pad.kind][k] || k}</kbd>${label}</span>`;
 export const padHint = (hiding) => hiding ? chip('L3', 'Run') + chip('down', 'Jump') + chip('right', 'Stance') + chip('left', 'Lock in')
-  : chip('LT', 'Scope') + chip('RT', 'Fire') + chip('LB', 'Hold breath') + chip('RB', 'Zoom');
+  : chip('LT', 'Scope') + chip('RT', 'Fire') + chip('R3', 'Hold breath') + chip('D-pad ▲▼', 'Zoom');
 
 let current = null, getGame = () => null, silent = () => false;
 export function rumble(ms, strong, weak) {
@@ -97,21 +97,24 @@ function menuPress(where, k) {
 // ---------------- The match ----------------
 // Round dead zone, then a curve: gentle near the middle for lining up a shot.
 function stick(x, y, dead = 0.13) { const m = Math.hypot(x, y); if (m < dead) return [0, 0, 0]; const u = Math.min(1, (m - dead) / (0.95 - dead)); return [x / m * u, y / m * u, u]; }
-let push = 0;
+let push = 0, click = 0;
 function play(g, gp, on, hit, dt) {
   const hiding = g.phase === 'hide' && !g.me.locked, [mx, my, mm] = stick(gp.axes[0] || 0, gp.axes[1] || 0);
   if (hiding && mm) { if (hit('L3')) g.padRun = !g.padRun; g.stick = { x: mx, y: -my, run: g.padRun }; g.padMoves = true; }
   else { g.padRun = false; if (g.padMoves) { g.stick = null; g.padMoves = false; } }
 
+  // Pressing the stick in to hold your breath always knocks it a little, so for
+  // that instant it barely moves the aim.
+  click = on('R3') ? Math.min(1, click + dt * 6) : 0;
   const [lx, ly, lm] = stick(gp.axes[2] || 0, gp.axes[3] || 0);
   if (lm && g.phase !== 'matchEnd') {
     const curve = (0.3 + 0.7 * lm * lm) * (g.playerScoped ? 0.85 : 1); // look() already slows down with zoom
     push = lm > 0.96 && !g.playerScoped ? Math.min(1, push + dt * 2.5) : 0; // held right over: a faster turn
-    const k = 2.9 * curve * (1 + 0.6 * push) * dt / 0.0022;
+    const k = 2.9 * curve * (1 + 0.6 * push) * (on('R3') ? click : 1) * dt / 0.0022;
     g.look(lx * k, ly * k * 0.72 * (settings.invert ? -1 : 1));
   } else push = 0;
 
-  g.padScope = on('LT'); g.padSteady = on('LB') || (g.phase !== 'hide' && on('L3')); g.padJump = hiding && on('down');
+  g.padScope = on('LT'); g.padSteady = !hiding && on('R3'); g.padJump = hiding && on('down');
   if (hit('menu')) { release(g); g.setPaused(true); return; }
   if (hiding) {
     if (hit('right')) g.myPose = g.nextPose;
@@ -119,7 +122,6 @@ function play(g, gp, on, hit, dt) {
   } else if (g.phase === 'snipe') {
     if (hit('RT')) g.fire();
     if (hit('dUp')) g.zoomBy(1); if (hit('dDown')) g.zoomBy(-1);
-    if (hit('RB')) g.touchAct('zoom', true);
   } else if (hit('down')) g.skipCine();
   if (g.phase === 'hide' && hit('up')) g.thirdPerson = !g.thirdPerson;
 }

@@ -141,17 +141,24 @@ export class KillCam {
       this.eyeOn ??= this.to.clone();
       if (body && this.hit) this.eyeOn.lerp(new THREE.Vector3().addVectors(body.p.neck.x, body.p.hips.x).multiplyScalar(0.5), 1 - Math.exp(-h * 9));
       const w = this.game.world, gone = this.eyeOn.clone().sub(this.to), run = clamp(Math.hypot(gone.x, gone.z) / 6, 0, 1);
+      // Once they're down it rises, to look onto them and not along the ground through the grass.
+      if (body?.landed) this.down ??= now;
+      const rise = this.down === undefined ? 0 : ease((now - this.down) / 1.3), E = this.eyeOn, e = 0.8, H = (x, z) => w.getHeight(E.x + x, E.z + z);
+      (this.ground ??= UP.clone()).lerp(E.y - H(0, 0) > 1.2 ? UP : new THREE.Vector3(H(-e, 0) - H(e, 0), 2 * e, H(0, -e) - H(0, e)).normalize(), 1 - Math.exp(-h * 4)).normalize();
       const base = this.to.clone().addScaledVector(gone, 0.8 + 0.2 * run); r.applyAxisAngle(UP, k * 0.05).multiplyScalar(1 - 0.1 * (this.hit ? 1 - kick : 0) + 0.16 * settle + 0.2 * run);
-      const place = ([near, up, turn], out) => { out.copy(r).applyAxisAngle(UP, turn).multiplyScalar(near).add(base); out.y = Math.max(out.y + up, w.getHeight(out.x, out.z) + 0.6); return out; };
+      const place = ([near, up, turn], out, lift) => {
+        out.copy(r).applyAxisAngle(UP, turn).multiplyScalar(near).add(base); out.y = Math.max(out.y + up, w.getHeight(out.x, out.z) + 0.6);
+        const d = out.clone().sub(E), short = 0.48 * d.length() - d.dot(this.ground); return short > 0 ? out.addScaledVector(this.ground, short * lift) : out;
+      };
       this.angle ??= [1, 0, 0]; this.want ??= this.angle.slice();
       if (now > (this.recheck ?? 0) && this.hit) { // something in the way: the nearest angle that sees them
         this.recheck = now + 0.12; const p = new THREE.Vector3(), q = new THREE.Vector3(), t0 = this.want[2];
         // Both ways, so it can't sit inside a rock, and with room either side.
-        const sees = (v) => { place(v, p); if (!w.clearView(p, this.eyeOn, true) || !w.clearView(this.eyeOn, p, true)) return false; q.subVectors(this.eyeOn, p).cross(UP).setLength(0.5); return w.clearView(p.add(q), this.eyeOn, true) && w.clearView(p.addScaledVector(q, -2), this.eyeOn, true); };
+        const sees = (v) => { place(v, p, this.down === undefined ? 0 : 1); if (!w.clearView(p, this.eyeOn, true) || !w.clearView(this.eyeOn, p, true)) return false; q.subVectors(this.eyeOn, p).cross(UP).setLength(0.5); return w.clearView(p.add(q), this.eyeOn, true) && w.clearView(p.addScaledVector(q, -2), this.eyeOn, true); };
         if (!sees(this.want)) this.want = VIEWS.map(([n, u, a]) => [n, u, t0 + a]).find(sees) || this.want;
       }
       for (let i = 0; i < 3; i++) this.angle[i] += (this.want[i] - this.angle[i]) * (1 - Math.exp(-h * 6));
-      place(this.angle, cam.position);
+      place(this.angle, cam.position, rise);
       cutaway.value = this.hit ? cam.position.distanceTo(this.eyeOn) : 0;
       cam.lookAt(this.eyeOn.x, this.eyeOn.y - 0.3 * settle, this.eyeOn.z); // clear of the title
       this.fov = 50 - 9 * kick + 4 * settle; jolt(calm ? 0 : 0.17 * kick);

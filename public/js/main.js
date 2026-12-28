@@ -200,7 +200,7 @@ const TIPS = [
   'Missing gives you away. The muzzle flash is visible across the valley.',
   'A faint wink means their scope is sweeping past. A steady star means it is on you.',
   'Your scope glints too, brighter the closer you aim to them. Lower it to go dark.',
-  'Playing with a controller? Pull the left trigger to scope, the right one to fire.',
+  'Playing with a controller? Left trigger to scope, press the right stick in to hold your breath, right trigger to fire.',
   'No mouse? Hold Shift to scope, press Space to fire, W and S to zoom.',
 ];
 async function startGame(opts) {
