@@ -151,15 +151,25 @@ export class KillCam {
         const d = out.clone().sub(E), short = 0.48 * d.length() - d.dot(this.ground); return short > 0 ? out.addScaledVector(this.ground, short * lift) : out;
       };
       this.angle ??= [1, 0, 0]; this.want ??= this.angle.slice();
-      if (now > (this.recheck ?? 0) && this.hit) { // something in the way: the nearest angle that sees them
-        this.recheck = now + 0.12; const p = new THREE.Vector3(), q = new THREE.Vector3(), t0 = this.want[2];
-        // Both ways, so it can't sit inside a rock, and with room either side.
-        const sees = (v) => { place(v, p, this.down === undefined ? 0 : 1); if (!w.clearView(p, this.eyeOn, true) || !w.clearView(this.eyeOn, p, true)) return false; q.subVectors(this.eyeOn, p).cross(UP).setLength(0.5); return w.clearView(p.add(q), this.eyeOn, true) && w.clearView(p.addScaledVector(q, -2), this.eyeOn, true); };
-        if (!sees(this.want)) this.want = VIEWS.map(([n, u, a]) => [n, u, t0 + a]).find(sees) || this.want;
+      if (this.hit) { // something in the way: the nearest angle that sees them, and once they're down, without leaves in front if there is one
+        const p = new THREE.Vector3(), q = new THREE.Vector3(), lift = this.down === undefined ? 0 : 1;
+        // Both ways, so it can't sit inside a rock, and with room either side. 0 blocked, 1 through leaves, 2 clear.
+        const sees = (v) => {
+          place(v, p, lift); if (!w.clearView(p, E, true) || !w.clearView(E, p, true)) return 0;
+          q.subVectors(E, p).cross(UP).setLength(0.5); if (!w.clearView(p.add(q), E, true) || !w.clearView(p.addScaledVector(q, -2), E, true)) return 0;
+          return !lift || w.clearView(E, p.add(q)) ? 2 : 1;
+        };
+        if (this.tries) { // a few each frame
+          for (let i = 0; i < 3 && this.tries.length; i++) { const v = this.tries.shift(), s = sees(v); if (s > this.best[0]) this.best = [s, v]; if (s === 2) this.tries = []; }
+          if (!this.tries.length) { this.want = this.best[1]; this.tries = null; }
+        } else if (now > (this.recheck ?? 0)) {
+          const s = sees(this.want), t0 = this.want[2]; this.recheck = now + 0.12;
+          if (!s || (s < 2 && now > (this.again ?? 0))) { this.again = now + 0.6; this.best = [s, this.want]; this.tries = VIEWS.map(([n, u, t]) => [n, u, t0 + t]); }
+        }
       }
-      for (let i = 0; i < 3; i++) this.angle[i] += (this.want[i] - this.angle[i]) * (1 - Math.exp(-h * 6));
+      for (const [i, most] of [[0, 1.5], [1, 3], [2, 1.5]]) this.angle[i] += clamp((this.want[i] - this.angle[i]) * (1 - Math.exp(-h * 5)), -most * h, most * h); // it glides round, it never whips
       place(this.angle, cam.position, rise);
-      cutaway.value = this.hit ? cam.position.distanceTo(this.eyeOn) : 0;
+      cutaway.value = this.hit ? cam.position.distanceTo(E) + 0.4 * rise : 0; // right up to them once they lie still
       cam.lookAt(this.eyeOn.x, this.eyeOn.y - 0.3 * settle, this.eyeOn.z); // clear of the title
       this.fov = 50 - 9 * kick + 4 * settle; jolt(calm ? 0 : 0.17 * kick);
     }
