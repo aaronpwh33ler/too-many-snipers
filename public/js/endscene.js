@@ -50,6 +50,7 @@ export class EndScene {
     Object.assign(this, { game, won, stage, t: 0, fov: 34, gone: [], undo: [], stagedAlone: true });
     this.rig = buildRigged('stand', gun, color, { displayClip: 'menu_idle' });
     this.rig.group.position.copy(stage.feet); this.rig.group.rotation.y = stage.facing + Math.PI + (won ? 0.12 : -0.35); // rigs look down -Z
+    game.world.finish.dress(this.rig.group, true); // stands in the map's own light
     addRim(this.rig.group, won ? 0xffc987 : 0x9fb6cc, won ? 1.1 : 0.8);
     game.scene.add(this.rig.group);
     this.face = V(Math.sin(stage.facing), 0, Math.cos(stage.facing)); this.side = V().crossVectors(UP, this.face);

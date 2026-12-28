@@ -67,15 +67,20 @@ bundler, no npm dependencies beyond `ws`.
 | `public/js/main.js` | Menu wiring, loadout picker with a live 3D preview, host/join flow, game start. |
 | `public/js/game.js` | **The game.** Phase state machine (hide → countdown → snipe → round end), first-person controls, shooting, glints, scope/breath, HUD, network glue. |
 | `public/js/world.js` | **The battlefield.** Height grid, collision, sightlines, exposure, bullet tracing, level loading. |
-| `public/js/terrain-gen.js` | Landforms: one profile per biome, roads, far mountains, and per-biome light, water, sky and grass settings (`BIOMES`). |
-| `public/js/mapgen.js` | Layouts: turns a landform into forests, streets, yards and benches. Outputs level-file props. |
-| `public/js/props-catalog.js`, `prop-kit.js` | Prop builders, their collision rules (`CATALOG`), painted textures and geometry helpers. |
+| `public/js/maps/` | **The nine maps**, one file each, listed in menu order in `index.js`. A file holds everything about its map: light, weather, ground, landform and what stands where. |
+| `public/js/terrain-gen.js` | Turns a map's landform into a height field with roads and far mountains; shared helpers (`shelves`, `terrace`). |
+| `public/js/mapgen.js` | The kit a map's `dress` function builds with (`put`, `row`, `satellite`, `woodland`, `infill`, ...). Outputs level-file props. |
+| `public/js/props-catalog.js`, `public/js/props/` | Every prop's builder and collision rules (`CATALOG`), grouped by setting: wild, ice, city, site, west, desert, town, yard. |
+| `public/js/prop-kit.js`, `prop-models.js` | Geometry helpers and painted textures for props / the few modelled ones (trees, rocks). |
+| `public/js/finish.js` | What a map lays over everything on it: snow or dust, rain-darkened stone, lamp light at night. |
 | `public/js/scenery.js` | Visual only: lights, sky, water, grass, ground shader, instancing and level of detail. |
 | `public/js/post.js`, `quality.js` | High-tier image pipeline and the Fast / High switch (see below). |
 | `public/js/hud.js`, `public/ui.css` | HUD, compass, scope, touch controls; all interface styling. |
 | `public/js/killcam.js` | After a kill: where the shot came from, and the bullet camera that ends a match. |
 | `public/js/rigged.js` | Character and rifle GLBs, fetched on demand. |
 | `public/editor/` | The map editor. |
+| `tools/grade-backdrops.py` | Colour-grades renders of the maps into the menu's backdrops and cards (`public/assets/maps/`). |
+| `tools/paint-grounds.py` | Paints the heath, sand and snow ground textures. |
 | `tools/pose-icons.mjs` | Renders the white stance pictures in `public/assets/ui/` from the soldier model. |
 | `tools/pack-gun.py` | Shrinks a rifle GLB's textures for the web: `in.glb public/assets/guns/sniper_<id>.glb`. |
 | `tools/reskin.py` | Puts a new unrigged character onto an existing one's skeleton and clips: `old.glb new.glb out.glb`. |
@@ -85,7 +90,7 @@ bundler, no npm dependencies beyond `ws`.
 | `public/js/rng.js` | `mulberry32` seeded PRNG + value-noise `fbm`. The source of all determinism. |
 | `public/js/net.js` | Two-player link: WebSocket relay or direct WebRTC. |
 | `public/js/audio.js` | Recorded sounds from `public/assets/sfx/` (sources in its `CREDITS.txt`), placed in 3D with map echo and sound-travel delay. |
-| `public/js/air.js` | Light shafts, river mist and drifting leaves (Canyon, set by `air` in `terrain-gen.js`). Fades out through a scope. |
+| `public/js/air.js` | Light shafts, mist, drifting leaves, snow, dust and rain (`air` in the map's file). Fades out through a scope. |
 | `public/js/settings.js` | Volume and look speed, kept in the browser. |
 | `public/lib/three.module.js` | Three.js r160, vendored. |
 
@@ -194,7 +199,26 @@ rifle and the menu, never an opponent.
 ## 5. Props
 
 Every map is a list of `{ type, x, z, rot, scale, v }`. Stock maps generate that
-list in `mapgen.js`; authored maps read it from a file. `v` seeds the prop's look.
+list in their `dress` function; authored maps read it from a file. `v` seeds the prop's look.
+
+Each operative has a home map (`home` in the map's file), which the menu picks along
+with them; against a bot, the home operative is who you meet there:
+
+| Map | Home of | Setting |
+|---|---|---|
+| Highlands | Ghillie | Crofts and drystone walls either side of a loch |
+| Canyon | Woodland | Forest camps under the fire lookouts |
+| Quarry | Desert | Stone steps, palms and a buried temple |
+| Rooftops | Urban | Old town around a piazza, with roofs to climb |
+| Foundry | Overcast | Trains, furnace and gantries in the rain |
+| Outpost | Arctic | Ice station, tents and an icebreaker |
+| Neon City | Nighthawk | Downtown after midnight |
+| High Steel | Ironworks | Cranes and half-built towers |
+| Frontier | Cowboy | Main street, church and mine |
+
+**Adding a map:** copy a file in `maps/`, list it in `index.js`, then render its backdrop
+(`tools/grade-backdrops.py`). Tall things go at the back of a terrace and low ones at the
+front, so a player lying down still sees out; keep `decor` things under about 0.35 m there.
 
 `CATALOG` in `props-catalog.js` is the source of truth for types and flags:
 
@@ -206,6 +230,9 @@ list in `mapgen.js`; authored maps read it from a file. `v` seeds the prop's loo
 | `mesh` | Boulders: collide and climb on the actual surface. |
 | `align` / `sink` | Tilts with the slope / buried this many metres. |
 | `foot` | Clearance the generator keeps around it. |
+| `slope` | Steepest ground the generator puts it on, as rise over run (made things: 0.27, about 15°). |
+| `open` | You can walk in: every direct child of the group is its own solid (`unit`, `stairs`, `trim` in `prop-kit.js`). |
+| `airy` | No collision, but it stops eyes and bullets, like the `trim` parts of an open structure. |
 
 ---
 
@@ -237,8 +264,8 @@ That count drives the meter's "how good is this spot" reading. Whether a spot is
   spot, and gets at least `REPLY_TIME` seconds. If both lock at once, the guest rechecks.
 - **Out of time:** you are moved to the nearest legal spot.
 - The bot obeys the same rule and prefers the sneakiest legal spot.
-- The stock maps keep roughly 80 to 100% of random spots legal. Re-measure after
-  changing landforms or density.
+- On the stock maps roughly 75 to 95% of random spots are legal standing up and 55 to 90%
+  lying down. Re-measure after changing landforms or density.
 
 ---
 
@@ -305,7 +332,7 @@ the engine still plays them when a match carries a `level`.
   "format": "tms-level-v1",
   "gen": 2,                   // landform version; omit = original smooth slope
   "name": "Twin Pines",
-  "mapId": "canyon",          // canyon | foundry | rooftops | quarry
+  "mapId": "canyon",          // which map's ground, light and weather: any id in js/maps/
   "seed": 424242,             // drives the landform
   "arena": { "shape": "rectangle", "scale": 1, "base": "valley" }, // square, circle; 0.4-1; "flat"
   "heightOffsets": { "cols": 60, "rows": 82, "data": [] },         // optional sculpting

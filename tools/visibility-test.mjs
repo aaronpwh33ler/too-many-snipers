@@ -46,7 +46,7 @@ async function setup([map, seed]) {
       const b = mine[(rnd() * mine.length) | 0], a = (rnd() - 0.5) * 1.6, R0 = b.obb ? Math.hypot(b.obb.hx, b.obb.hz) : Math.max(b.r, b.rad * 0.6);
       f.set(b.cx + sg * Math.cos(a) * (R0 + 0.4), 0, b.cz + Math.sin(a) * (R0 + 0.4));
     } else if (k < 0.68) { // standing on it
-      const tops = mine.filter((b) => b.obb && b.top - w.getHeight(b.x, b.z) < 7);
+      const tops = mine.filter((b) => b.obb && b.top > -Infinity && b.top - w.getHeight(b.x, b.z) < 7); // nobody stands on a hedge
       const b = tops[(rnd() * tops.length) | 0]; style = 'on top of ' + b.type;
       f.set(b.obb.x, b.top, b.obb.z);
       if (Math.abs(f.x) > w.map.hideMinX && Math.abs(f.x) < w.map.hideMaxX) return style;

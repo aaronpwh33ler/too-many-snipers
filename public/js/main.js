@@ -5,7 +5,8 @@
 import * as THREE from 'three';
 import { Game } from './game.js';
 import { Net } from './net.js';
-import { buildSoldier, GUNS, CHAR_COLORS } from './soldier.js';
+import { buildSoldier, GUNS, CHAR_COLORS, charById } from './soldier.js';
+import { MAPS, mapById, isMap, homeOf } from './maps/index.js';
 import { riggedReady, buildRigged, riggedHasClip, loadCharacter, loadGun, gunsReady } from './rigged.js';
 import { quality, setQuality } from './quality.js';
 import { settings, saveSetting } from './settings.js';
@@ -31,9 +32,10 @@ const myLoadout = () => ({ gun: GUNS[gunIdx].id, charColor: CHAR_COLORS[charIdx]
 
 // ---------------- Match settings ----------------
 const pref = (k, d) => { try { return localStorage.getItem(k) || d; } catch (e) { return d; } };
-const STOCK = { canyon: 'Canyon', foundry: 'Foundry', rooftops: 'Rooftops', quarry: 'Quarry' };
-let curMap = pref('tms_map', 'canyon'), curScore = pref('tms_score', '3'), curDiff = pref('tms_diff', 'normal');
-const MAP_NOTES = { canyon: 'Pine ridges above a cold river', foundry: 'Rust, steel and long sight lines', rooftops: 'A hill town with windows everywhere', quarry: 'Bare stone steps, nowhere soft to hide' };
+const me = () => CHAR_COLORS[charIdx].id;
+// Until a player picks a battlefield, they fight where their operative comes from.
+let curMap = pref('tms_map', ''), curScore = pref('tms_score', '3'), curDiff = pref('tms_diff', 'normal');
+if (!isMap(curMap)) curMap = homeOf(me()).id;
 
 function segmented(id, opts, get, set) {
   const el = $(id);
@@ -69,22 +71,33 @@ async function goImmersive() {
 document.addEventListener('visibilitychange', async () => { if (wake && document.visibilityState === 'visible') try { wake = await navigator.wakeLock.request('screen'); } catch (e) { /* ignore */ } });
 
 const getRounds = () => parseInt(curScore, 10);
-const art = (id) => `url("./assets/maps/${STOCK[id] ? id : 'canyon'}.jpg")`;
+const artFile = (id) => `./assets/maps/${mapById(id).id}.jpg`, art = (id) => `url("${artFile(id)}")`;
+const shots = new Map(); // backdrops fetched so far
+const fetchShot = (id) => shots.get(id) || shots.set(id, (() => { const i = new Image(); i.src = artFile(id); return i.decode().catch(() => {}); })()).get(id);
+const title = (s) => s[0] + s.slice(1).toLowerCase();
 
-function drawMaps() {
-  if (!STOCK[curMap]) curMap = 'canyon';
-  $('mapCards').replaceChildren(...Object.entries(STOCK).map(([id, name]) => {
-    const b = document.createElement('button');
-    b.className = 'mapcard' + (id === curMap ? ' on' : ''); b.style.backgroundImage = art(id);
-    b.setAttribute('aria-pressed', id === curMap); b.setAttribute('aria-label', name);
-    b.onclick = () => { curMap = id; store.set('tms_map', id); drawMaps(); };
-    return b;
-  }));
-  $('mapName').textContent = STOCK[curMap]; $('mapDesc').textContent = MAP_NOTES[curMap];
-  // Cross-fade to the new valley.
+for (const m of MAPS) {
+  const b = document.createElement('button');
+  b.className = 'mapcard'; b.dataset.map = m.id; b.style.backgroundImage = `url("./assets/maps/${m.id}_small.jpg")`;
+  b.setAttribute('aria-label', `${m.name}, home of ${title(charById(m.home).name)}`);
+  b.onclick = () => pickMap(m.id);
+  $('mapCards').append(b);
+}
+function pickMap(id) { curMap = id; store.set('tms_map', id); drawMaps(); }
+async function drawMaps() {
+  for (const b of $('mapCards').children) {
+    const on = b.dataset.map === curMap;
+    b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); b.classList.toggle('home', mapById(b.dataset.map).home === me());
+  }
+  const m = mapById(curMap);
+  $('mapName').textContent = m.name; $('mapDesc').textContent = m.note;
+  $('mapHome').textContent = m.home === me() ? 'Your home ground' : `Home of ${title(charById(m.home).name)}`;
+  // Cross-fade to the new valley once its picture is here, then fetch the
+  // homes of the operatives either side.
+  await fetchShot(curMap); if (m.id !== curMap) return;
   const [a, b] = document.querySelectorAll('.shot'), next = a.classList.contains('on') ? b : a, now = next === a ? b : a;
-  if (now.dataset.map === curMap) return;
-  next.dataset.map = curMap; next.style.backgroundImage = art(curMap); next.classList.add('on'); now.classList.remove('on');
+  if (now.dataset.map !== curMap) { next.dataset.map = curMap; next.style.backgroundImage = art(curMap); next.classList.add('on'); now.classList.remove('on'); }
+  for (const d of [1, -1]) fetchShot(homeOf(CHAR_COLORS[(charIdx + d + CHAR_COLORS.length) % CHAR_COLORS.length].id).id);
 }
 drawMaps();
 
@@ -178,7 +191,13 @@ function previewLoop() {
   pvRenderer.render(pvScene, pvCamera);
 }
 
-const stepChar = (d) => { charIdx = (charIdx + d + CHAR_COLORS.length) % CHAR_COLORS.length; refreshPreview(); };
+// At home, the scenery follows the operative; anywhere else it stays put.
+const stepChar = (d) => {
+  const atHome = homeOf(me()).id === curMap;
+  charIdx = (charIdx + d + CHAR_COLORS.length) % CHAR_COLORS.length;
+  if (atHome) pickMap(homeOf(me()).id); else drawMaps();
+  refreshPreview();
+};
 $('gunPrev').onclick = () => { gunIdx = (gunIdx + GUNS.length - 1) % GUNS.length; refreshPreview(); };
 $('gunNext').onclick = () => { gunIdx = (gunIdx + 1) % GUNS.length; refreshPreview(); };
 $('charPrev').onclick = () => stepChar(-1);
@@ -204,15 +223,16 @@ const TIPS = [
   'No mouse? Hold Shift to scope, press Space to fire, W and S to zoom.',
 ];
 async function startGame(opts) {
-  const id = STOCK[opts.map] ? opts.map : 'canyon', foe = opts.enemyLoadout ||= {
-    gun: GUNS[(Math.random() * GUNS.length) | 0].id, color: CHAR_COLORS[(Math.random() * CHAR_COLORS.length) | 0].id,
-  };
+  // Bots defend their own ground. On yours, you get a visitor.
+  const map = mapById(opts.map), others = CHAR_COLORS.filter((c) => c.id !== opts.charColor);
+  const rival = map.home !== opts.charColor ? map.home : others[(Math.random() * others.length) | 0].id;
+  const foe = opts.enemyLoadout ||= { gun: rival, color: rival };
   // Hold the other player's messages until the match exists to receive them.
   const early = [];
   if (opts.net) opts.net.onMessage = (d) => early.push(d);
   $('menu').classList.add('hidden'); sfx.music('match');
-  $('loadArt').style.backgroundImage = art(id);
-  $('loadName').textContent = opts.level?.name || STOCK[id];
+  $('loadArt').style.backgroundImage = art(map.id);
+  $('loadName').textContent = opts.level?.name || map.name;
   $('loadTip').textContent = TIPS[(Math.random() * TIPS.length) | 0];
   $('loadFill').style.width = '6%';
   $('loading').classList.remove('hidden');

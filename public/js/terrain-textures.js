@@ -1,10 +1,11 @@
-// Hand-painted tiling ground textures (Gemini-generated, 512px seamless-ish).
+// Hand-painted tiling ground textures: six Gemini-generated, the rest painted by
+// tools/paint-rocks.py and tools/paint-grounds.py.
 // Loaded once and shared; the terrain shader in world.js blends them by slope
 // and height. Purely visual — no effect on collision, LOS, or rand() order.
 import * as THREE from 'three';
 import { reliefOf, dataTex } from './prop-kit.js';
 
-const TEX_IDS = ['grass', 'dirt', 'cliff', 'gravel', 'concrete', 'asphalt'];
+const TEX = { grass: 'png', dirt: 'png', cliff: 'png', gravel: 'png', concrete: 'png', asphalt: 'png', rock2: 'jpg', rock3: 'jpg', snow: 'jpg', sand: 'jpg', heath: 'jpg' };
 const ROCKS = ['cliff', 'rock2', 'rock3']; // blended through noise on every cliff and boulder
 const terrainTex = {}; // id -> THREE.Texture
 let terrainTexPromise = null;
@@ -12,8 +13,8 @@ let terrainTexPromise = null;
 export function preloadTerrainTextures() {
   if (!terrainTexPromise) {
     const loader = new THREE.TextureLoader();
-    terrainTexPromise = Promise.all([...TEX_IDS, 'rock2', 'rock3'].map((id) =>
-      loader.loadAsync(new URL(`../assets/terrain/${id}.${id.startsWith('rock') ? 'jpg' : 'png'}`, import.meta.url).href).then((tex) => {
+    terrainTexPromise = Promise.all(Object.entries(TEX).map(([id, ext]) =>
+      loader.loadAsync(new URL(`../assets/terrain/${id}.${ext}`, import.meta.url).href).then((tex) => {
         tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
         tex.colorSpace = THREE.SRGBColorSpace;
         tex.anisotropy = 8;
@@ -27,7 +28,7 @@ export function preloadTerrainTextures() {
 }
 
 export function terrainTexturesReady() {
-  return Object.keys(terrainTex).length === TEX_IDS.length + 2;
+  return Object.keys(terrainTex).length === Object.keys(TEX).length;
 }
 
 export function getTerrainTex(id) {
@@ -59,6 +60,9 @@ function pixels(img) {
 let rockPaint, rockRelief;
 export const getRockPaint = () => (rockPaint ??= layered(pixels, true));
 export const getRockRelief = () => (rockRelief ??= layered((img) => reliefOf(img, N, N, 1.5), false));
+
+/** Per map: how much of rocks 2 and 3 boulders may take. Set when a world is built. */
+export const rockMix = { value: new THREE.Vector2(1, 1) }, rockSun = { value: new THREE.Vector3(0, 1, 0) };
 
 /** GLSL: how much of rocks 2 and 3 shows at a world position. Broad patches
  *  with ragged, brushy edges. Needs a value-noise function `gn(vec2)`. */

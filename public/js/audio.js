@@ -23,7 +23,7 @@ function ac() {
   const wet = ctx.createGain(); wet.gain.value = 0.5;
   dry.connect(limiter); bed.connect(bedLevel).connect(limiter); echo.connect(wet).connect(limiter); limiter.connect(master).connect(ctx.destination);
   duck = ctx.createGain(); duck.connect(dry); // music steps back for a shot
-  setSpace('canyon');
+  setSpace([2.8, [0.31, 0.62, 1.05, 1.5]]);
   const wake = () => { if (ctx.state !== 'running') ctx.resume(); };
   for (const e of ['pointerup', 'touchend', 'click', 'keydown']) document.addEventListener(e, wake, { passive: true }); // browsers only start sound from a tap
   document.addEventListener('visibilitychange', () => { if (document.hidden) ctx.suspend(); else ctx.resume(); });
@@ -31,9 +31,8 @@ function ac() {
 }
 
 // Echo off the far wall: a soft wash plus a few distinct slaps that get duller.
-const SPACE = { canyon: [2.8, [0.31, 0.62, 1.05, 1.5]], quarry: [2.6, [0.24, 0.47, 0.8, 1.2]], rooftops: [1.5, [0.12, 0.21, 0.38]], foundry: [1.8, [0.16, 0.33, 0.6]] };
-function setSpace(map) {
-  const [len, slaps] = SPACE[map] || SPACE.canyon, sr = ctx.sampleRate, b = ctx.createBuffer(2, len * sr, sr);
+function setSpace([len, slaps]) { // from the map's own file: seconds of tail, when each slap returns
+  const sr = ctx.sampleRate, b = ctx.createBuffer(2, len * sr, sr);
   for (let ch = 0; ch < 2; ch++) {
     const d = b.getChannelData(ch); let low = 0;
     for (let i = 0; i < d.length; i++) {
@@ -46,9 +45,57 @@ function setSpace(map) {
   echo.buffer = b;
 }
 
+// Sounds nobody recorded: steady rain, a city's low roar, crickets, a generator, boots in dry snow.
+function loopOf(sec, shape) { // the end fades into what came before the start, so the seam can't be heard
+  const sr = ctx.sampleRate, L = sec * sr | 0, F = sr >> 1, T = 0.3 * sr | 0, x = shape(F + L, sr), b = ctx.createBuffer(1, L + T, sr), d = b.getChannelData(0);
+  for (let i = 0; i < L; i++) d[i] = x[F + i];
+  for (let k = 0; k < F; k++) d[L - F + k] = d[L - F + k] * Math.sqrt(1 - k / F) + x[k] * Math.sqrt(k / F);
+  for (let i = 0; i < T; i++) d[L + i] = d[i];
+  return b;
+}
+const hiss = () => Math.random() * 2 - 1;
+function synthesize() {
+  const pole = (hz, sr) => 1 - Math.exp(-6.283 * hz / sr);
+  buf.rain = loopOf(LOOP.rain, (n, sr) => {
+    const x = new Float32Array(n), a = pole(900, sr), b = pole(6500, sr); let lo = 0, hi = 0;
+    for (let i = 0; i < n; i++) { const w = hiss(); lo += (w - lo) * a; hi += (w - lo - hi) * b; x[i] = hi * (0.2 + 0.05 * Math.sin(i / sr * 1.3)); }
+    for (let k = 0; k < n / sr * 34; k++) { const at = Math.random() * (n - 900) | 0, f = 1400 + Math.random() * 3200, g = 0.03 + Math.random() * 0.07; for (let i = 0; i < 700; i++) x[at + i] += Math.sin(i / sr * 6.283 * f) * Math.exp(-i / 90) * g; }
+    return x;
+  });
+  buf.city = loopOf(LOOP.city, (n, sr) => {
+    const x = new Float32Array(n), a = pole(120, sr), b = pole(620, sr); let p = 0, q = 0, r = 0;
+    for (let i = 0; i < n; i++) { const w = hiss(), t = i / sr; p += (w - p) * a; q += (p - q) * a; r += (w - r) * b; x[i] = q * (3.4 + 1.2 * Math.sin(t * 0.7)) + r * 0.06 * (1 + 0.6 * Math.sin(t * 0.43 + 1)) + Math.sin(t * 6.283 * 60) * 0.012; }
+    return x;
+  });
+  buf.crickets = loopOf(LOOP.crickets, (n, sr) => { // a handful of them, each with its own pitch and pace
+    const x = new Float32Array(n);
+    for (let c = 0; c < 6; c++) {
+      const f = 4000 + c * 210 + Math.random() * 120, gap = 0.52 + Math.random() * 0.36, amp = 0.3 / (1 + c * 0.75), syll = 3 + (c % 2);
+      for (let t = Math.random() * gap; t < n / sr - 0.3; t += gap * (0.94 + Math.random() * 0.12) + (Math.random() < 0.1 ? 1.2 + Math.random() * 1.6 : 0)) for (let k = 0; k < syll; k++) {
+        const at = (t + k * 0.034) * sr | 0, m = 0.021 * sr | 0; for (let i = 0; i < m && at + i < n; i++) { const e = Math.sin(i / m * Math.PI); x[at + i] += Math.sin(i / sr * 6.283 * (f - i / m * 90)) * e * e * amp * (0.7 + k * 0.12); }
+      }
+    }
+    return x;
+  });
+  buf.hum = loopOf(LOOP.hum, (n, sr) => { // a diesel set running somewhere behind the huts
+    const x = new Float32Array(n), a = pole(240, sr); let p = 0;
+    for (let i = 0; i < n; i++) { const t = i / sr, beat = 0.72 + 0.28 * Math.sin(t * 6.283 * 14); p += (hiss() - p) * a; x[i] = (Math.sin(t * 6.283 * 56) * 0.3 + Math.sin(t * 6.283 * 112 + 1) * 0.16 + Math.sin(t * 6.283 * 168 + 2) * 0.07 + p * 1.3 * beat) * (0.9 + 0.1 * Math.sin(t * 0.9)); }
+    return x;
+  });
+  for (let v = 1; v <= 5; v++) { // heel, then toe: a few dozen grains breaking under each
+    const sr = ctx.sampleRate, n = 0.34 * sr | 0, b = buf['snow' + v] = ctx.createBuffer(1, n, sr), d = b.getChannelData(0), a = pole(4600, sr); let lo = 0;
+    for (const [t0, len, k] of [[0.004, 0.07, 46], [0.1 + Math.random() * 0.03, 0.09, 58]]) for (let g = 0; g < k; g++) {
+      const at = (t0 + Math.random() ** 1.4 * len) * sr | 0, m = (0.0012 + Math.random() * 0.004) * sr, amp = (0.25 + Math.random() * 0.75) * (1 - g / k * 0.5);
+      for (let i = 0; i < m * 5 && at + i < n; i++) d[at + i] += hiss() * amp * Math.exp(-i / m);
+    }
+    for (let i = 0; i < n; i++) { lo += (d[i] - lo) * a; d[i] = lo * 0.75 * Math.min(1, (n - i) / 900); }
+  }
+}
+
 export const isSilent = () => !ctx || ctx.state !== 'running';
 export function preload() {
   const c = ac();
+  if (!loading) synthesize();
   return loading ||= Promise.all(FILES.map(async (n) => {
     try { buf[n] = await c.decodeAudioData(await (await fetch(`./assets/sfx/${n}.mp3`)).arrayBuffer()); } catch (e) { /* that one stays silent */ }
   }));
@@ -95,7 +142,7 @@ export function shot(mine = true) { // the bolt and the brass are only ever hear
   const t = ctx.currentTime; for (const [g, low] of [[bed.gain, 0.15], [duck.gain, 0.3]]) { g.cancelScheduledValues(t); g.setTargetAtTime(low, t, 0.02); g.setTargetAtTime(1, t + 0.7, 0.8); }
 }
 
-// Where your bullet landed. It takes time to fly there and for the sound to return.
+// `kind` is what it hit: metal, wood, stone or dirt. It takes time to fly there and for the sound to return.
 export function impact(kind, point, dist) {
   const n = { metal: 'metalHit', wood: 'woodHit', stone: 'stoneHit' }[kind] || 'dirtHit';
   play(pick(n, 2), { gain: Math.min(0.9, 60 / (dist + 30)), at: point, delay: dist / 850 + dist / SOUND_SPEED, lowpass: Math.max(1400, 9000 - dist * 28), vary: 0.08, wet: 0.35 });
@@ -130,11 +177,8 @@ export function roundWon() { play('win', { gain: 0.32, delay: 0.5 }); }
 export function roundLost() { play('lose', { gain: 0.38, delay: 0.7 }); }
 
 // ---------------- Body ----------------
-const STONY = /stone|rock|outcrop|ruin|barrier|building|house|shed|warehouse|smokestack|container|tank|car|platform|digger|barrel|pipes/;
-export const materialOf = (type) => (!type ? 'dirt' : /container|car|barrel|tank|pipes|digger|platform|lamp|smokestack|warehouse/.test(type) ? 'metal' : /crates|pallet|log|stump|fence|timber|spool|bench|shed|house|pole|hay/.test(type) ? 'wood' : 'stone');
-export function step(hard, loud = 1) { play(pick(hard ? 'stone' : 'dirt', 6), { gain: 0.3 * loud, vary: 0.07 }); }
-export const isHard = (type) => !!type && STONY.test(type);
-export function land(hard) { step(hard, 1.7); play('cloth1', { gain: 0.35, rate: 0.85 }); }
+export function step(on, loud = 1) { play(pick(on, on === 'snow' ? 5 : 6), { gain: 0.3 * loud, vary: 0.07 }); } // on: stone, dirt or snow
+export function land(on) { step(on, 1.7); play('cloth1', { gain: 0.35, rate: 0.85 }); }
 export function jump() { play('cloth2', { gain: 0.35, rate: 1.1 }); }
 export function stance() { play(pick('cloth', 2), { gain: 0.6, vary: 0.08 }); }
 export function heartbeat(level) { play('heart', { gain: 0.25 + level * 0.75 }); }
@@ -173,15 +217,11 @@ export function click() { play('click', { gain: 0.3 }); }
 export function tick(last) { play('heart', { gain: last ? 1 : 0.7, rate: last ? 0.85 : 1.1, wet: last ? 0.4 : 0 }); } // nothing that could pass for someone's scope
 
 // ---------------- Place ----------------
-const BEDS = {
-  canyon: { forest: 0.32, birds: 0.22, wind: 0.2, river: 0.6 }, quarry: { wind: 0.5, river: 0.45, birds: 0.05 },
-  rooftops: { wind: 0.34, birds: 0.2, river: 0.4 }, foundry: { wind: 0.44, river: 0.4, birds: 0.06 },
-};
-const LOOP = { wind: 16, forest: 16, birds: 20, river: 7 }; // seconds
+const LOOP = { wind: 16, forest: 16, birds: 20, river: 7, rain: 5, city: 9, crickets: 11, hum: 6 }; // seconds
 let riverGain = null, riverBase = 0;
-export function ambience(map) {
-  stopAmbience(); ac(); setSpace(map);
-  for (const [n, level] of Object.entries(BEDS[map] || BEDS.canyon)) {
+export function ambience({ space, beds }) { // a map's `sound`
+  stopAmbience(); ac(); setSpace(space);
+  for (const [n, level] of Object.entries(beds)) {
     if (!buf[n]) continue;
     const s = ctx.createBufferSource(), g = ctx.createGain(); s.buffer = buf[n]; s.loop = true;
     // Files carry extra tail past the seam, so MP3 padding never lands in the loop.

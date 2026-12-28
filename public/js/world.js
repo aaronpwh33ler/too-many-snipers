@@ -11,10 +11,12 @@
 import * as THREE from 'three';
 import { mulberry32, makeNoise } from './rng.js';
 import { CATALOG, buildProp, paintRocks, natureTexture } from './props-catalog.js';
-import { BIOMES, makeLandform, sstep, clamp, lerp } from './terrain-gen.js';
-import { generateProps } from './mapgen.js';
-import { getTerrainTex, getTerrainRelief, terrainTexturesReady } from './terrain-textures.js';
-import { LOW, buildLights, buildSky, buildWater, batchProps, hideDrawn, buildGrass, buildFerns, buildFarForest, groundMaterial, simplified, skyEnvironment, sunVector, trample } from './scenery.js';
+import { makeLandform, sstep, clamp, lerp } from './terrain-gen.js';
+import { MAPS, mapById } from './maps/index.js';
+import { generateProps, levelled, steepest, lean } from './mapgen.js';
+import { getTerrainTex, getTerrainRelief, terrainTexturesReady, rockMix, rockSun } from './terrain-textures.js';
+import { Finish } from './finish.js';
+import { LOW, buildLights, buildSky, buildWater, batchProps, hideDrawn, buildGrass, buildFerns, buildClutter, buildFarForest, groundMaterial, simplified, skyEnvironment, sunVector, trample } from './scenery.js';
 import { windTime, viewZoom } from './prop-kit.js';
 import { buildAir } from './air.js';
 import { PARTS } from './body.js';
@@ -32,23 +34,11 @@ export const MAP = {
   hideDepth: 120,
 };
 
-export const MAP_LIST = [
-  { id: 'canyon', name: 'CANYON', desc: 'Forested river gorge.' },
-  { id: 'foundry', name: 'FOUNDRY', desc: 'Freight yards over a dead canal.' },
-  { id: 'rooftops', name: 'ROOFTOPS', desc: 'Terraced town above a storm channel.' },
-  { id: 'quarry', name: 'QUARRY', desc: 'Cut stone benches around a flooded pit.' },
-];
-
-// Shape constants of the original (gen 1) slope, for maps saved before gen 2.
-const GEN1 = {
-  canyon: { base: -15, amp: 85, pw: 1.5, carve: 4, rough: 1.1, wallNoise: 0.08 },
-  foundry: { base: -10, amp: 54, pw: 1.3, carve: 3.5, rough: 0.45, wallNoise: 0.04 },
-  rooftops: { base: -9, amp: 50, pw: 1.25, carve: 3, rough: 0.4, wallNoise: 0.05 },
-  quarry: { base: -16, amp: 80, pw: 1.7, carve: 3, rough: 0.9, wallNoise: 0.06 },
-};
+export const MAP_LIST = MAPS.map(({ id, name, desc }) => ({ id, name: name.toUpperCase(), desc }));
 
 const SWAY = 0.09; // metres of clearance a sightline needs past foliage
 const STEP_UP = 0.6; // tallest ledge you can walk onto
+const HEAD = 1.85; // clearance needed to walk in under something
 
 // Grid lines: 2 m cells over the arena, stretching out to the horizon.
 function axis(half) {
@@ -67,8 +57,8 @@ function axis(half) {
 }
 
 export function buildWorld(seed, mapId = 'canyon', level = null) {
-  if (!BIOMES[mapId]) mapId = 'canyon';
-  const bio = BIOMES[mapId], rand = mulberry32(seed), { fbm } = makeNoise(rand);
+  const def = mapById(mapId); mapId = def.id;
+  const bio = def.bio, rand = mulberry32(seed), { fbm } = makeNoise(rand);
   const gen = level ? (level.gen || 1) : GEN;
 
   // --- Arena geometry ---
@@ -83,7 +73,7 @@ export function buildWorld(seed, mapId = 'canyon', level = null) {
     hideMinX: MAP.hideMinX * s, hideMaxX: MAP.hideMaxX * s, hideDepth: MAP.hideDepth * zRatio * s,
     waterY: bio.waterY * s,
   };
-  const land = makeLandform(rand, fbm, mapId, gen, GEN1[mapId]);
+  const land = makeLandform(rand, fbm, def, gen);
 
   // --- Sculpted offsets (map editor), a coarse height-delta grid ---
   const offGrid = { cols: Math.max(24, Math.round(map.halfWidth * 2 / 5)), rows: Math.max(24, Math.round(map.halfDepth * 2 / 5)) };
@@ -124,12 +114,13 @@ export function buildWorld(seed, mapId = 'canyon', level = null) {
   // --- Height grid. Feet, bullets, sightlines and the mesh all read this one
   // triangulated surface, so what you see is exactly what blocks you. ---
   const GX = axis(map.halfWidth + 4), GZ = axis(map.halfDepth + 4), W = GX.n, D = GZ.n;
-  const H0 = new Float32Array(W * D), H = new Float32Array(W * D);
+  const H0 = new Float32Array(W * D), H = new Float32Array(W * D), turned = new Uint8Array(W * D);
   for (let j = 0; j < D; j++) for (let i = 0; i < W; i++) H0[j * W + i] = baseHeight(GX.lines[i], GZ.lines[j]);
 
   function getHeight(x, z) {
     const i = GX.find(x), j = GZ.find(z), o = j * W + i;
     const u = clamp((x - GX.lines[i]) / (GX.lines[i + 1] - GX.lines[i]), 0, 1), v = clamp((z - GZ.lines[j]) / (GZ.lines[j + 1] - GZ.lines[j]), 0, 1);
+    if (turned[o]) return u >= v ? H[o] + (H[o + 1] - H[o]) * u + (H[o + W + 1] - H[o + 1]) * v : H[o] + (H[o + W] - H[o]) * v + (H[o + W + 1] - H[o + W]) * u;
     return u + v <= 1 ? H[o] + (H[o + 1] - H[o]) * u + (H[o + W] - H[o]) * v
       : H[o + W + 1] + (H[o + W] - H[o + W + 1]) * (1 - u) + (H[o + 1] - H[o + W + 1]) * (1 - v);
   }
@@ -147,10 +138,13 @@ export function buildWorld(seed, mapId = 'canyon', level = null) {
       }
     }
   }
+  // Each square of ground is two triangles. Split it along the more level of its
+  // diagonals, so edges and gullies run clean instead of breaking into teeth.
+  function weave() { for (let j = 0; j < D - 1; j++) for (let i = 0; i < W - 1; i++) { const o = j * W + i; turned[o] = Math.abs(H[o] - H[o + W + 1]) < Math.abs(H[o + 1] - H[o + W]) ? 1 : 0; } }
   function bake() {
     H.set(H0);
     if (offsets) for (let j = 0; j < D; j++) for (let i = 0; i < W; i++) H[j * W + i] += offsetAt(GX.lines[i], GZ.lines[j]);
-    applyPads();
+    applyPads(); weave();
   }
   function levelGround(props) {
     pads = [];
@@ -158,22 +152,21 @@ export function buildWorld(seed, mapId = 'canyon', level = null) {
     if (gen < 2) return;
     for (const p of props) {
       const e = CATALOG[p.type];
-      if (!e || !e.box || e.align || e.foot < 2.5) continue;
-      const k = p.scale || 1, hw = { container: [3.3, 1.6], building: [6.4, 6.4], house: [5.2, 3.8], warehouse: [8, 6.5] }[p.type] || [e.foot * 0.75, e.foot * 0.75];
+      if (!e || !levelled(e)) continue;
+      const k = p.scale || 1, hw = e.pad || [e.foot * 0.75, e.foot * 0.75];
       pads.push({ x: p.x, z: p.z, rot: p.rot || 0, hx: hw[0] * k + 1, hz: hw[1] * k + 1, skirt: 5, h: getHeight(p.x, p.z) });
     }
-    applyPads();
+    applyPads(); weave();
   }
   bake();
 
   const group = new THREE.Group();
+  const finish = new Finish(bio.finish, map); finish.night = !!bio.night;
+  rockMix.value.set(...(def.ground.rocks || [1, 1])); rockSun.value.copy(sunVector(bio));
 
   // --- Terrain mesh ---
   const P = new Float32Array(W * D * 3), N = new Float32Array(W * D * 3), M = new Float32Array(W * D * 3), idx = new Uint32Array((W - 1) * (D - 1) * 6);
-  for (let j = 0, q = 0; j < D; j++) for (let i = 0; i < W; i++) {
-    const o = j * W + i; P[o * 3] = GX.lines[i]; P[o * 3 + 2] = GZ.lines[j];
-    if (i < W - 1 && j < D - 1) { idx[q++] = o; idx[q++] = o + W; idx[q++] = o + 1; idx[q++] = o + W; idx[q++] = o + W + 1; idx[q++] = o + 1; }
-  }
+  for (let j = 0; j < D; j++) for (let i = 0; i < W; i++) { const o = j * W + i; P[o * 3] = GX.lines[i]; P[o * 3 + 2] = GZ.lines[j]; }
   const terrainGeo = new THREE.BufferGeometry();
   terrainGeo.setAttribute('position', new THREE.BufferAttribute(P, 3));
   terrainGeo.setAttribute('normal', new THREE.BufferAttribute(N, 3));
@@ -183,6 +176,11 @@ export function buildWorld(seed, mapId = 'canyon', level = null) {
     const x = P[o * 3] / s, z = P[o * 3 + 2] / s;
     if (Math.abs(x) < 190 && Math.abs(z) < 260) { M[o * 3] = land.road(x, z); M[o * 3 + 1] = land.paved(x, z); }
   }
+  if (def.ground.lane) { // signed distance to the middle of the road, for painted lines
+    const L = new Float32Array(W * D).fill(12);
+    if (land.lane && base !== 'flat') for (let o = 0; o < W * D; o++) L[o] = clamp(land.lane(P[o * 3] / s, P[o * 3 + 2] / s), -12, 12);
+    terrainGeo.setAttribute('lane', new THREE.BufferAttribute(L, 1));
+  }
   function refreshMesh(i0 = 0, i1 = W - 1, j0 = 0, j1 = D - 1) {
     for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
       const o = j * W + i, l = Math.max(i - 1, 0), r = Math.min(i + 1, W - 1), u = Math.max(j - 1, 0), d = Math.min(j + 1, D - 1);
@@ -190,9 +188,12 @@ export function buildWorld(seed, mapId = 'canyon', level = null) {
       const nx = -(H[j * W + r] - H[j * W + l]) / (GX.lines[r] - GX.lines[l]), nz = -(H[d * W + i] - H[u * W + i]) / (GZ.lines[d] - GZ.lines[u]), q = 1 / Math.hypot(nx, 1, nz);
       N[o * 3] = nx * q; N[o * 3 + 1] = q; N[o * 3 + 2] = nz * q;
     }
-    terrainGeo.attributes.position.needsUpdate = terrainGeo.attributes.normal.needsUpdate = true;
+    for (let j = 0, q = 0; j < D - 1; j++) for (let i = 0; i < W - 1; i++) {
+      const o = j * W + i, t = turned[o]; idx[q++] = o; idx[q++] = o + W; idx[q++] = t ? o + W + 1 : o + 1; idx[q++] = t ? o : o + W; idx[q++] = o + W + 1; idx[q++] = o + 1;
+    }
+    terrainGeo.attributes.position.needsUpdate = terrainGeo.attributes.normal.needsUpdate = terrainGeo.index.needsUpdate = true;
   }
-  const terrain = new THREE.Mesh(terrainGeo, terrainTexturesReady() ? groundMaterial(mapId, bio, map, getTerrainTex, getTerrainRelief)
+  const terrain = new THREE.Mesh(terrainGeo, terrainTexturesReady() ? groundMaterial(def, map, getTerrainTex, getTerrainRelief, finish)
     : new THREE.MeshLambertMaterial({ color: bio.grass.tip }));
   terrain.receiveShadow = terrain.castShadow = true;
   terrain.frustumCulled = false;
@@ -208,21 +209,51 @@ export function buildWorld(seed, mapId = 'canyon', level = null) {
   // blockers: one per solid or sight-blocking prop. `meshes` are detached
   // collision meshes (world matrices only), tested after a cheap 2D reject.
   const blockers = [];
+  // The same solids by place: each 12 m cell lists, in order, all that come within 1.5 m of it.
+  const CELL = 12, cells = new Map(), NONE = [], cellAt = (v) => Math.floor(v / CELL), cellKey = (i, j) => (i + 2048) * 4096 + j + 2048;
+  const around = (x, z) => cells.get(cellKey(cellAt(x), cellAt(z))) || NONE;
+  function addSolid(b) {
+    blockers.push(b); const R = Math.max(b.rad, Math.hypot(b.x - b.cx, b.z - b.cz) + b.r) + 1.5;
+    for (let i = cellAt(b.cx - R); i <= cellAt(b.cx + R); i++) for (let j = cellAt(b.cz - R); j <= cellAt(b.cz + R); j++) { const k = cellKey(i, j); if (!cells.has(k)) cells.set(k, []); cells.get(k).push(b); }
+  }
+  // Solids that a straight line may touch, nearest cells first. The list is reused by the next call.
+  const _along = []; let pass = 0;
+  function along(x, z, dx, dz) {
+    _along.length = 0; pass++; let i = cellAt(x), j = cellAt(z); const si = dx > 0 ? 1 : -1, sj = dz > 0 ? 1 : -1, tx = dx ? CELL / Math.abs(dx) : Infinity, tz = dz ? CELL / Math.abs(dz) : Infinity;
+    let ax = dx ? ((dx > 0 ? i + 1 : i) * CELL - x) / dx : Infinity, az = dz ? ((dz > 0 ? j + 1 : j) * CELL - z) / dz : Infinity;
+    for (let n = Math.abs(cellAt(x + dx) - i) + Math.abs(cellAt(z + dz) - j); n >= 0; n--) {
+      for (const b of cells.get(cellKey(i, j)) || NONE) if (b.pass !== pass) { b.pass = pass; _along.push(b); }
+      if (ax < az) { ax += tx; i += si; } else { az += tz; j += sj; }
+    }
+    return _along;
+  }
   const _hit = { nx: 0, nz: 0, d: 0 }, _b2 = new THREE.Box3();
   const _box = new THREE.Box3(), _v = new THREE.Vector3(), _q = new THREE.Quaternion(), _up = new THREE.Vector3(0, 1, 0), _n = new THREE.Vector3();
 
   // Seat a prop on the ground: buried a little so edges never float, tilted
   // with the slope if it's something that would lie on it.
+  const spans = new Map();
+  function span(type, g) { // half its length along its own x and z, at scale 1
+    if (!spans.has(type)) {
+      g.position.set(0, 0, 0); g.quaternion.identity(); g.updateMatrixWorld(true); _box.setFromObject(g); const k = g.scale.x || 1;
+      spans.set(type, [Math.max(-_box.min.x, _box.max.x), Math.max(-_box.min.z, _box.max.z)].map((v) => clamp(v * 0.85 / k, 0.5, CATALOG[type].foot * 1.2)));
+    }
+    return spans.get(type);
+  }
   function seat(g, type, x, z, rot, scale = 1) {
     const e = CATALOG[type];
+    if (e.afloat) { // bridges and boats sit by the water, whatever the bed does under them
+      g.position.set(x, map.waterY - (e.sink || 0) * scale, z); g.scale.setScalar(scale); g.quaternion.setFromAxisAngle(_up, rot); g.updateMatrixWorld(true); return;
+    }
     g.position.set(x, getHeight(x, z) - (e.sink || 0) * scale - (e.mesh ? Math.min(slopeAt(x, z), 1.2) * e.foot * scale * 0.22 : 0), z);
     if (scale !== 1 || g.scale.x !== 1) g.scale.setScalar(scale);
     g.quaternion.setFromAxisAngle(_up, rot);
     if (e.align) {
       let d = 1.1, hx, hz;
       if (e.foot >= 2) { // long things rest on their ends, not on the middle
-        d = e.foot * scale * 0.72; const c = Math.cos(rot), n = Math.sin(rot), F = getHeight(x + n * d, z + c * d), B = getHeight(x - n * d, z - c * d), w = d * 0.5, R = getHeight(x + c * w, z - n * w), L = getHeight(x - c * w, z + n * w);
-        const along = F - B, across = (R - L) * 2; hx = n * along + c * across; hz = c * along - n * across;
+        const [lx, lz] = span(type, g).map((v) => v * scale), c = Math.cos(rot), n = Math.sin(rot), F = getHeight(x + n * lz, z + c * lz), B = getHeight(x - n * lz, z - c * lz), R = getHeight(x + c * lx, z - n * lx), L = getHeight(x - c * lx, z + n * lx);
+        const along = (F - B) / lz, across = (R - L) / lx; d = 1; hx = n * along + c * across; hz = c * along - n * across;
+        g.position.set(x, g.position.y, z);
         g.position.y += (F + B + R + L) / 4 - getHeight(x, z);
       } else { hx = getHeight(x + d, z) - getHeight(x - d, z); hz = getHeight(x, z + d) - getHeight(x, z - d); }
       g.quaternion.premultiply(_q.setFromUnitVectors(_up, _n.set(-hx, 2 * d, -hz).normalize()));
@@ -244,16 +275,30 @@ export function buildWorld(seed, mapId = 'canyon', level = null) {
 
   function register(g, type, r = 0) {
     const e = CATALOG[type];
-    if (e.decor) return;
-    const src = g.userData.proxy || g, meshes = [];
+    if (e.decor) return; if (e.airy) { airy(g, type, e); return; }
+    const src = g.userData.proxy || g;
     if (src !== g) { src.position.copy(g.position); src.quaternion.copy(g.quaternion); src.scale.copy(g.scale); src.updateMatrixWorld(true); }
+    // Open structures (frames, ruins, porches) are walked into, so each of their parts is a solid of its own.
+    if (e.open) { for (const c of src.children) if (c.userData.trim) airy(c, type, e); else solid(c, c, c.isMesh ? src : c, type, e, 0); } else solid(src, g, g, type, e, r);
+  }
+  /** Rails, braces, beams and roofs out of anyone's way: nothing to bump into, but they stop eyes and bullets like the rest. */
+  function airy(o, type, e) {
+    const meshes = visible(o), c = new THREE.Vector3(); if (!meshes.length) return; _box.makeEmpty();
+    for (const m of meshes) { if (!m.geometry.boundingBox) m.geometry.computeBoundingBox(); _box.union(_b2.copy(m.geometry.boundingBox).applyMatrix4(m.matrixWorld)); }
+    _box.getCenter(c); addSolid({ type, meshes, sight: meshes, look: meshes, penetrable: !!e.penetrable, cx: c.x, cz: c.z, rad: Math.hypot(_box.max.x - _box.min.x, _box.max.z - _box.min.z) / 2, y0: _box.min.y, y1: _box.max.y, x: c.x, z: c.z, r: 0, obb: null, top: -Infinity, solidMesh: false, over: true, airy: true });
+  }
+  const _w = new THREE.Vector3(), _k = new THREE.Vector3(), _r = new THREE.Quaternion();
+  /** One solid: `src` holds what blocks, `drawn` what shows, `frame` the axes its footprint is measured along. */
+  function solid(src, drawn, frame, type, e, r) {
+    const meshes = [], part = !!e.open;
     src.traverse((o) => { if (o.isMesh) meshes.push(o); });
     _box.makeEmpty();
     for (const m of meshes) { if (!m.geometry.boundingBox) m.geometry.computeBoundingBox(); _box.union(_b2.copy(m.geometry.boundingBox).applyMatrix4(m.matrixWorld)); }
-    if (src !== g) _box.expandByScalar(0.6); // leaves reach past the solid core
+    if (src !== drawn) _box.expandByScalar(0.6); // leaves reach past the solid core
+    frame.matrixWorld.decompose(_w, _r, _k);
     const c = _box.getCenter(new THREE.Vector3()), b = {
-      type, meshes, sight: meshes.map(sightMesh), look: src === g ? meshes : visible(g), penetrable: !!e.penetrable, cx: c.x, cz: c.z, rad: Math.hypot(_box.max.x - _box.min.x, _box.max.z - _box.min.z) / 2,
-      y0: _box.min.y, y1: _box.max.y, x: g.position.x, z: g.position.z, r: 0, obb: null, top: e.penetrable ? -Infinity : _box.max.y, solidMesh: !!e.mesh,
+      type, meshes, sight: meshes.map(sightMesh), look: src === drawn ? meshes : visible(drawn), penetrable: !!e.penetrable, cx: c.x, cz: c.z, rad: Math.hypot(_box.max.x - _box.min.x, _box.max.z - _box.min.z) / 2,
+      y0: _box.min.y, y1: _box.max.y, x: part ? c.x : _w.x, z: part ? c.z : _w.z, r: 0, obb: null, top: e.penetrable ? -Infinity : _box.max.y, solidMesh: !!e.mesh || !!src.userData.ramp, over: part,
     };
     if (b.look !== meshes) { // sightline culling must cover every leaf as drawn, sway included
       _box.makeEmpty();
@@ -261,16 +306,16 @@ export function buildWorld(seed, mapId = 'canyon', level = null) {
       b.y0 = Math.min(b.y0, _box.min.y - 0.2); b.y1 = Math.max(b.y1, _box.max.y + 0.2);
       for (const x of [_box.min.x, _box.max.x]) for (const z of [_box.min.z, _box.max.z]) b.rad = Math.max(b.rad, Math.hypot(x - b.cx, z - b.cz) + 0.2);
     }
-    if (e.box) {
+    if (e.box || part) {
       // Footprint in the prop's own frame.
-      const inv = new THREE.Matrix4().copy(g.matrixWorld).invert(), loc = new THREE.Box3(), mm = new THREE.Matrix4();
+      const inv = new THREE.Matrix4().copy(frame.matrixWorld).invert(), loc = new THREE.Box3(), mm = new THREE.Matrix4();
       for (const m of meshes) loc.union(_b2.copy(m.geometry.boundingBox).applyMatrix4(mm.multiplyMatrices(inv, m.matrixWorld)));
-      _v.set(0, 0, 1).applyQuaternion(g.quaternion); const yaw = Math.atan2(_v.x, _v.z), k = g.scale.x, cs = Math.cos(yaw), sn = Math.sin(yaw);
+      _v.set(0, 0, 1).applyQuaternion(_r); const yaw = Math.atan2(_v.x, _v.z), k = _k.x, cs = Math.cos(yaw), sn = Math.sin(yaw);
       const lx = (loc.min.x + loc.max.x) / 2 * k, lz = (loc.min.z + loc.max.z) / 2 * k;
-      b.obb = { x: b.x + lx * cs + lz * sn, z: b.z - lx * sn + lz * cs, hx: (loc.max.x - loc.min.x) / 2 * k, hz: (loc.max.z - loc.min.z) / 2 * k, c: cs, s: sn };
+      b.obb = { x: _w.x + lx * cs + lz * sn, z: _w.z - lx * sn + lz * cs, hx: (loc.max.x - loc.min.x) / 2 * k, hz: (loc.max.z - loc.min.z) / 2 * k, c: cs, s: sn };
       if (e.deck) b.top = surfaceOf(b, b.obb.x, b.obb.z, Infinity) ?? b.top; // stand on the deck, not the handrail
-    } else b.r = e.block(r) * g.scale.x;
-    blockers.push(b);
+    } else b.r = e.block(r) * _k.x;
+    addSolid(b);
   }
 
   const down = new THREE.Raycaster();
@@ -285,7 +330,7 @@ export function buildWorld(seed, mapId = 'canyon', level = null) {
   function litter() { // shade and debris under props grounds them visually
     for (let o = 2; o < M.length; o += 3) M[o] = 0;
     for (const p of placed) {
-      const e = CATALOG[p.type], R = e.foot * (p.scale || 1) * (e.penetrable ? 1.5 : 1) + 0.8, a = e.decor ? 0 : e.penetrable ? 0.85 : 0.6;
+      const e = CATALOG[p.type], R = e.foot * (p.scale || 1) * (e.penetrable ? 1.5 : 1) + 0.8, a = e.decor || e.airy ? 0 : e.penetrable ? 0.85 : 0.6;
       for (let j = GZ.find(p.z - R); j <= GZ.find(p.z + R) + 1; j++) for (let i = GX.find(p.x - R); i <= GX.find(p.x + R) + 1; i++) {
         const o = (j * W + i) * 3 + 2, d = Math.hypot(GX.lines[i] - p.x, GZ.lines[j] - p.z);
         M[o] = Math.max(M[o], a * (1 - sstep(d, R * 0.35, R)));
@@ -294,33 +339,38 @@ export function buildWorld(seed, mapId = 'canyon', level = null) {
     terrainGeo.attributes.mask.needsUpdate = true;
   }
   const dress = (opts = {}) => generateProps({
-    rand: opts.rand || rand, land, mapId, map, density: opts.density || 1, ground: getHeight, steep: slopeAt,
+    rand: opts.rand || rand, land, def, map, density: opts.density || 1, ground: getHeight, steep: slopeAt,
   });
 
   let props = level && Array.isArray(level.props) ? level.props.filter((p) => CATALOG[p.type]) : dress();
+  // Levelling the ground for a house cuts a bank beside it; nothing is left standing on one.
+  const onBank = (p, e) => { const most = steepest(e); return most < 0.6 && lean(getHeight, e, p.x, p.z, p.rot || 0, p.scale || 1) > most + 0.12; };
   // No car parked with its wheels in the air: the ground under it must be near enough flat.
   const parks = (p) => {
     const c = Math.cos(p.rot || 0), n = Math.sin(p.rot || 0), h = (a, b) => getHeight(p.x + n * a + c * b, p.z + c * a - n * b), q = [h(1.6, 0.8), h(1.6, -0.8), h(-1.6, 0.8), h(-1.6, -0.8)], mid = (q[0] + q[1] + q[2] + q[3]) / 4;
     return Math.abs(q[0] - q[1] - q[2] + q[3]) / 4 < 0.12 && Math.abs(h(0, 0) - mid) < 0.2 && Math.abs(q[0] + q[1] - q[2] - q[3]) < 2.6;
   };
-  let lods = [], batched = [];
+  let lods = [];
+  const stacks = []; // chimneys that smoke
   {
     paintRocks();
     levelGround(props);
-    if (!level) props = props.filter((p) => p.type !== 'car' || parks(p));
+    if (!level) props = props.filter((p) => { const e = CATALOG[p.type]; return !onBank(p, e) && (!e.wheels || parks(p)); });
     refreshMesh();
     const bag = [];
     props.forEach((p, i) => {
       const { g, r } = buildProp(p.type, p.v ?? ((i + 1) * 2654435761 ^ seed)), scale = p.scale > 0 ? p.scale : 1;
       seat(g, p.type, p.x, p.z, p.rot ?? 0, scale);
+      finish.dress(g); finish.collect(g);
+      if (g.userData.smoke) { const [x, y, z, size, dark] = g.userData.smoke; _v.set(x, y, z).applyMatrix4(g.matrixWorld); stacks.push([_v.x, _v.y, _v.z, size * scale, dark]); }
       register(g, p.type, r);
       placed.push(p);
       const tint = ((p.v >>> 0) % 1000) / 500 - 1;
       g.traverse((o) => { if (o.isMesh) bag.push({ mesh: o, tint: CATALOG[p.type].penetrable || CATALOG[p.type].mesh ? tint : 0, kind: p.type === 'pine' ? 'pine' : p.type === 'rock' || p.type === 'outcrop' || p.type === 'pebble' ? 'stone' : '' }); });
     });
     litter();
-    lods = batchProps(group, bag, bio.stone);
-    batched = bag;
+    lods = batchProps(group, bag, bio.stone, finish);
+    if (finish.night) finish.light(getHeight);
   }
 
   // --- Sky, light, water, vegetation ---
@@ -335,13 +385,19 @@ export function buildWorld(seed, mapId = 'canyon', level = null) {
   }
   function refreshScenery() {
     for (const o of [water, ...grass.map((g) => g.im)]) if (o) { group.remove(o); if (o.dispose) o.dispose(); }
+    const F = bio.ferns, near = F ? placed.filter((p) => F.near.includes(p.type)) : [];
+    if (F?.field) { // bracken and fern also spread over open ground, in drifts
+      const r = mulberry32(seed ^ 0x5b1d), n = Math.round(F.field * (LOW ? 0.4 : 1));
+      for (let i = 0; i < n; i++) { const x = (r() * 2 - 1) * map.halfWidth * 0.92, z = (r() * 2 - 1) * map.halfDepth * 0.7; if (fbm(x / 14 + 31, z / 14 + 31, 2) > 0.52 && slopeAt(x, z) < 1 && M[(GZ.find(z) * W + GX.find(x)) * 3] < 0.2) near.push({ x, z, scale: 1 }); }
+    }
     water = buildWater(group, bio, map, getHeight, land.riverX);
     grass = buildGrass(group, bio, map, seed, { getHeight, slopeAt, bare });
-    if (bio.air) grass.push(...buildFerns(group, seed, LOW ? 1 : bio.air.ferns, placed.filter((p) => p.type === 'pine' || p.type === 'cityTree'), natureTexture(), getHeight, map.waterY));
+    if (F) grass.push(...buildFerns(group, seed, LOW ? 1 : F.per, near, natureTexture(), getHeight, map.waterY, F.tint));
+    grass.push(...buildClutter(group, bio, map, seed, { getHeight, slopeAt, finish }));
     sun.shadow.needsUpdate = true;
   }
   refreshScenery();
-  const air = buildAir(group, bio, map, seed, { trees: placed, getHeight, riverX: land.riverX, sun: sunVector(bio) });
+  const air = buildAir(group, bio, map, seed, { trees: placed, getHeight, riverX: land.riverX, sun: sunVector(bio), stacks });
 
   // ---------------- Queries ----------------
   const ray = new THREE.Raycaster(), _d = new THREE.Vector3(), _o = new THREE.Vector3();
@@ -354,11 +410,12 @@ export function buildWorld(seed, mapId = 'canyon', level = null) {
     _d.subVectors(to, from);
     const dist = _d.length(), dx = _d.x, dy = _d.y, dz = _d.z;
     if (dist < 2) return true;
+    if (!(dist < 5000)) return false;
     const steps = Math.ceil(dist / 2.5);
     for (let i = 1; i < steps; i++) { const t = i / steps; if (getHeight(from.x + dx * t, from.z + dz * t) > from.y + dy * t) return false; }
     ray.set(_o.copy(from), _d.divideScalar(dist));
     const l2 = dx * dx + dz * dz, lo = Math.min(from.y, to.y), hi = Math.max(from.y, to.y);
-    for (const b of blockers) {
+    for (const b of along(from.x, from.z, dx, dz)) {
       if (b.y0 > hi || b.y1 < lo || !nearSeg(b, from.x, from.z, dx, dz, l2)) continue;
       // Forgive the ledge you peek over, but not foliage you are standing in:
       // a bush that hides you from view has to count as hiding you.
@@ -372,7 +429,7 @@ export function buildWorld(seed, mapId = 'canyon', level = null) {
   function trace(from, dir, far = 1500) {
     ray.set(from, dir); ray.far = far;
     const l2 = (dir.x ** 2 + dir.z ** 2) * far * far, hits = ray.intersectObject(terrain, false);
-    for (const b of blockers) if (!b.penetrable && nearSeg(b, from.x, from.z, dir.x * far, dir.z * far, l2)) for (const m of b.meshes) { const h = ray.intersectObject(m, false)[0]; if (h) hits.push(h); }
+    for (const b of along(from.x, from.z, dir.x * far, dir.z * far)) if (!b.penetrable && nearSeg(b, from.x, from.z, dir.x * far, dir.z * far, l2)) for (const m of b.meshes) { const h = ray.intersectObject(m, false)[0]; if (h) hits.push(h); }
     return hits.reduce((a, h) => (!a || h.distance < a.distance ? h : a), null);
   }
 
@@ -392,8 +449,8 @@ export function buildWorld(seed, mapId = 'canyon', level = null) {
 
   const _h = new THREE.Vector3(), _c = new THREE.Vector3();
   // These checks cast many rays, too many for one frame. Each is a job that
-  // pauses after every ray, so the game can spread it out; finish() runs it whole.
-  const finish = (job) => { let r; do r = job.next(); while (!r.done); return r.value; };
+  // pauses after every ray, so the game can spread it out; atOnce() runs it whole.
+  const atOnce = (job) => { let r; do r = job.next(); while (!r.done); return r.value; };
   function* exposureJob(pos, enemySideSign, headHeight = 1.15) {
     const x = pos.x, y = pos.y, z = pos.z; let count = 0;
     for (const eye of samples[String(enemySideSign)]) {
@@ -403,7 +460,7 @@ export function buildWorld(seed, mapId = 'canyon', level = null) {
     }
     return count;
   }
-  const exposureCount = (...a) => finish(exposureJob(...a));
+  const exposureCount = (...a) => atOnce(exposureJob(...a));
 
   // ---------------- Fairness: can these two players really see each other? ----------------
   // Stricter than losClear: tests the models exactly as drawn, leaves included,
@@ -411,6 +468,7 @@ export function buildWorld(seed, mapId = 'canyon', level = null) {
   function clearView(from, to, solid = false) { // solid: see through leaves
     _d.subVectors(to, from);
     const dist = _d.length(), dx = _d.x, dy = _d.y, dz = _d.z;
+    if (!(dist < 5000)) return false; // never walk an endless line, whatever position the other side sends
     // Fine steps near both players, where a small ridge can fill the view.
     for (let d = 0.3; d < dist - 0.05; d += d < 8 || dist - d < 8 ? 0.2 : 1) {
       const t = d / dist, grass = d > 2.8 && dist - d > 2.8 && !solid ? 0.45 : 0.04; // trampled flat around both players
@@ -418,8 +476,8 @@ export function buildWorld(seed, mapId = 'canyon', level = null) {
     }
     ray.set(_o.copy(from), _d.divideScalar(dist)); ray.far = dist - 0.03;
     const l2 = dx * dx + dz * dz, lo = Math.min(from.y, to.y), hi = Math.max(from.y, to.y);
-    for (const b of blockers) {
-      if ((solid && b.penetrable) || b.y0 > hi || b.y1 < lo || !nearSeg(b, from.x, from.z, dx, dz, l2)) continue;
+    for (const b of along(from.x, from.z, dx, dz)) {
+      if (b.hidden || (solid && b.penetrable) || b.y0 > hi || b.y1 < lo || !nearSeg(b, from.x, from.z, dx, dz, l2)) continue;
       for (const m of b.look) if (ray.intersectObject(m, false).length) return false;
       if (!b.penetrable) continue;
       // Leaves sway: a gap only counts if it stays open when they move.
@@ -436,7 +494,7 @@ export function buildWorld(seed, mapId = 'canyon', level = null) {
   // Props standing between a camera and someone's body, or that the camera is inside.
   function inTheWay(eye, feet) {
     const found = new Set(), dx = feet.x - eye.x, dz = feet.z - eye.z, flat = Math.hypot(dx, dz) || 1, a = new THREE.Vector3(), b = new THREE.Vector3(), far = 1.6 / flat;
-    const near = blockers.filter((o) => !(Math.abs(o.top - feet.y) < 0.5 && eye.y > o.top + 0.2 && overlap(o, feet.x, feet.z, 0.3)) && (o.cx - eye.x) ** 2 + (o.cz - eye.z) ** 2 < (o.rad + flat + 2) ** 2);
+    const near = blockers.filter((o) => !o.hidden && !(Math.abs(o.top - feet.y) < 0.5 && eye.y > o.top + 0.2 && overlap(o, feet.x, feet.z, 0.3)) && (o.cx - eye.x) ** 2 + (o.cz - eye.z) ** 2 < (o.rad + flat + 2) ** 2);
     for (const o of near) {
       if (eye.y > o.y0 - 0.3 && eye.y < o.y1 + 0.3 && (o.obb || o.r) && overlap(o, eye.x, eye.z, 0.45)) { found.add(o); continue; }
       const both = o.look.some((m) => m.material.side !== THREE.DoubleSide); // one-sided walls only stop a ray from the front
@@ -450,11 +508,15 @@ export function buildWorld(seed, mapId = 'canyon', level = null) {
     }
     return [...found];
   }
-  const hide = (list) => { sun.shadow.needsUpdate = true; const undo = hideDrawn(list.flatMap((b) => b.look)); return () => { undo(); sun.shadow.needsUpdate = true; }; };
+  // Not drawn, and nothing to look past, until undone. For the cameras after a kill only.
+  function hide(list) {
+    const undo = hideDrawn(list.flatMap((b) => b.look)); for (const b of list) b.hidden = true; sun.shadow.needsUpdate = true;
+    return () => { undo(); for (const b of list) b.hidden = false; sun.shadow.needsUpdate = true; };
+  }
 
   // For sounds: what a bullet hit, what you are standing on, how far the water is.
   const typeOf = (mesh) => blockers.find((b) => b.meshes.includes(mesh))?.type || null;
-  const standingOn = (p) => (p.y - getHeight(p.x, p.z) < 0.25 ? (land.paved(p.x / s, p.z / s) > 0.5 || land.road(p.x / s, p.z / s) > 0.7 ? 'stone' : null) : blockers.find((b) => b.top !== -Infinity && Math.abs(b.top - p.y) < 0.4 && overlap(b, p.x, p.z, 0.05))?.type || 'stone');
+  const standingOn = (p) => (p.y - getHeight(p.x, p.z) < 0.25 ? (land.paved(p.x / s, p.z / s) > 0.5 || land.road(p.x / s, p.z / s) > 0.7 ? 'stone' : null) : around(p.x, p.z).find((b) => b.top !== -Infinity && Math.abs(b.top - p.y) < 0.4 && overlap(b, p.x, p.z, 0.05))?.type || 'stone');
   const riverDistance = (p) => (base === 'flat' ? 999 : Math.abs(p.x - land.riverX(p.z / s) * s));
   const eyeOf = (p) => new THREE.Vector3(p.pos.x, p.pos.y + POSE_HEIGHTS[p.pose].eye, p.pos.z);
   const _pt = new THREE.Vector3();
@@ -478,13 +540,13 @@ export function buildWorld(seed, mapId = 'canyon', level = null) {
     return true;
   }
   function* fairPairJob(a, b, turns) { return (yield* sees(a, b, turns)) && (yield* sees(b, a, turns)); }
-  const fairPair = (a, b, turns) => finish(fairPairJob(a, b, turns));
+  const fairPair = (a, b, turns) => atOnce(fairPairJob(a, b, turns));
 
   // Standing lookouts on the far side that would make a fair fight with this
   // spot. A spot with several is always answerable by the other player.
   const lookout = (sg, i) => { const p = samples[String(sg)][i]; return { pos: new THREE.Vector3(p.x, p.y - 1.8, p.z), pose: 'stand' }; };
   const fairFromJob = (who, enemySide, i) => fairPairJob(who, lookout(enemySide, i));
-  const fairFrom = (who, enemySide, i) => finish(fairFromJob(who, enemySide, i));
+  const fairFrom = (who, enemySide, i) => atOnce(fairFromJob(who, enemySide, i));
   function fairCount(who, enemySide, enough = 20) {
     let n = 0;
     for (let i = 0; i < 20 && n < enough; i++) if (fairFrom(who, enemySide, i)) n++;
@@ -512,7 +574,7 @@ export function buildWorld(seed, mapId = 'canyon', level = null) {
     }
     return deg;
   }
-  const openAngle = (...a) => finish(openJob(...a));
+  const openAngle = (...a) => atOnce(openJob(...a));
 
   // Nearest place to `who` that passes `ok`. Falls back to standing up, then to
   // the lookouts, which a legal opponent is guaranteed to have in view.
@@ -524,7 +586,7 @@ export function buildWorld(seed, mapId = 'canyon', level = null) {
         const a = k * 0.628 + r, x = who.pos.x + Math.cos(a) * r, z = who.pos.z + Math.sin(a) * r;
         if (Math.sign(x) !== sg || Math.abs(x) < map.hideMinX || Math.abs(x) > map.hideMaxX || Math.abs(z) > map.hideDepth) continue;
         settle(c.pos.set(x, 0, z)); c.pose = pose;
-        if (!blockers.some((b) => overlap(b, c.pos.x, c.pos.z, 0.3)) && ok(c)) return c;
+        if (!inside(c.pos, 0.3) && ok(c)) return c;
       }
     for (let i = 0; i < 20; i++) { const p = lookout(sg, i); if (ok(p)) return p; }
     return null;
@@ -540,7 +602,7 @@ export function buildWorld(seed, mapId = 'canyon', level = null) {
     const p = new THREE.Vector3();
     for (let k = 0; k < 8; k++) {
       settle(p.set(sg * lerp(map.hideMinX + 5, map.hideMaxX - 5, rnd()), 0, (rnd() * 2 - 1) * (map.hideDepth - 5)));
-      if (p.y > map.waterY + 0.5 && !blockers.some((b) => overlap(b, p.x, p.z, 0.3) || (b.type === 'bush' && (b.cx - p.x) ** 2 + (b.cz - p.z) ** 2 < 4))) break;
+      if (p.y > map.waterY + 0.5 && !inside(p, 0.3) && !around(p.x, p.z).some((b) => b.type === 'bush' && (b.cx - p.x) ** 2 + (b.cz - p.z) ** 2 < 4)) break;
     }
     return p;
   }
@@ -554,6 +616,7 @@ export function buildWorld(seed, mapId = 'canyon', level = null) {
 
   // Penetration of a circle into a blocker's footprint, or null.
   function overlap(b, x, z, radius) {
+    if (b.airy) return null;
     if (b.obb) {
       const o = b.obb, dx = x - o.x, dz = z - o.z, lx = dx * o.c - dz * o.s, lz = dx * o.s + dz * o.c;
       const px = o.hx + radius - Math.abs(lx), pz = o.hz + radius - Math.abs(lz);
@@ -569,8 +632,13 @@ export function buildWorld(seed, mapId = 'canyon', level = null) {
     return _hit;
   }
 
+  // Does something stand where this pair of feet is? What is overhead doesn't count.
+  const inside = (p, radius) => around(p.x, p.z).some((b) => !(b.over && b.y0 >= p.y + HEAD) && overlap(b, p.x, p.z, radius));
+
   function resolveCollisions(p, radius = 0.6, feetY = -Infinity) {
-    for (const b of blockers) {
+    const under = (feetY === -Infinity ? getHeight(p.x, p.z) : feetY) + HEAD;
+    for (const b of around(p.x, p.z)) {
+      if (b.over && b.y0 >= under) continue;
       if ((b.x - p.x) ** 2 + (b.z - p.z) ** 2 > (b.rad + 6) ** 2) continue;
       if (b.top !== -Infinity && b.top <= feetY + STEP_UP) continue;
       const o = overlap(b, p.x, p.z, radius);
@@ -586,7 +654,7 @@ export function buildWorld(seed, mapId = 'canyon', level = null) {
   // Highest surface underfoot that is reachable from feetY.
   function supportHeight(x, z, feetY) {
     let y = getHeight(x, z);
-    for (const b of blockers) {
+    for (const b of around(x, z)) {
       if (b.top === -Infinity || (b.x - x) ** 2 + (b.z - z) ** 2 > (b.rad + 1) ** 2 || !overlap(b, x, z, 0.05)) continue;
       if (b.solidMesh) { const t = surfaceOf(b, x, z, Infinity); if (t !== null && t > y && t <= feetY + STEP_UP) y = t; }
       else if (b.top > y && b.top <= feetY + STEP_UP) y = b.top;
@@ -594,8 +662,15 @@ export function buildWorld(seed, mapId = 'canyon', level = null) {
     return y;
   }
 
+  // Lowest thing above your head, so a jump indoors stops at the ceiling.
+  function ceiling(x, z, feetY) {
+    let y = Infinity;
+    for (const b of around(x, z)) if (b.over && b.y0 > feetY + 1 && b.y0 < y && overlap(b, x, z, 0.3)) y = b.y0;
+    return y;
+  }
+
   // ---------------- Per-frame: wind, level of detail, shadows ----------------
-  const view = { thin: false }, fog = new THREE.Fog(bio.sky.horizon, bio.fog.near, bio.fog.far);
+  const view = { thin: false }, seen = { p: new THREE.Vector3(0, -1e4, 0), dir: new THREE.Vector3(), zoom: 0, thin: false }, _look = new THREE.Vector3(), fog = new THREE.Fog(bio.sky.horizon, bio.fog.near, bio.fog.far);
   function update(dt, camera) {
     windTime.value += dt;
     // Apparent distance: a 9x scope makes a far hillside "near" again.
@@ -604,7 +679,13 @@ export function buildWorld(seed, mapId = 'canyon', level = null) {
     // Phones have no height mist, so plain haze separates near from far. It
     // clears through a scope.
     if (LOW) { const k = sstep(zoom, 0.25, 0.8); fog.near = lerp(bio.fog.near, 55, k); fog.far = lerp(bio.fog.far, bio.fog.far * 0.7, k); }
-    for (const l of lods) { const near = Math.max(0, p.distanceTo(l.c) - l.r) * zoom < (view.thin ? 24 : LOW ? 42 : 70); if (l.hi.visible !== near) { l.hi.visible = near; l.lo.visible = !near; } }
+    // Sort near from far again once you have moved, zoomed, or swung a scope.
+    const half = camera.fov * Math.PI / 360, scoped = zoom < 0.6, dir = camera.getWorldDirection(_look);
+    if (p.distanceToSquared(seen.p) > 2 || Math.abs(zoom / seen.zoom - 1) > 0.02 || view.thin !== seen.thin || (scoped && dir.dot(seen.dir) < 0.9994)) {
+      seen.p.copy(p); seen.dir.copy(dir); seen.zoom = zoom; seen.thin = view.thin;
+      const cos = scoped ? Math.cos(Math.atan(Math.tan(half) * Math.hypot(1, camera.aspect)) + 0.07) : -1;
+      for (const l of lods) l.sort(p, (view.thin ? 24 : LOW ? 42 : 70) / zoom, dir, cos);
+    }
     air.update(camera);
     const reach = (LOW ? 48 : 95) * (view.thin ? 0.55 : 1);
     for (const g of grass) {
@@ -639,32 +720,32 @@ export function buildWorld(seed, mapId = 'canyon', level = null) {
     c.multiplyScalar(2 / c.dot(q)); P[2] = c.x; P[6] = c.y; P[10] = c.z + 1; P[14] = c.w;
     const off = [water, ...air.all, ...grass.map((g) => g.im), ...hide].filter((o) => o && o.visible), swap = lods.filter((l) => l.hi.visible);
     for (const o of off) o.visible = false;
-    for (const l of swap) { l.hi.visible = false; l.lo.visible = true; }
+    for (const l of swap) l.mirrored(true);
     const auto = renderer.shadowMap.autoUpdate; renderer.shadowMap.autoUpdate = false;
     renderer.setRenderTarget(rt); renderer.render(scene, cam); renderer.setRenderTarget(null);
     renderer.shadowMap.autoUpdate = auto;
     for (const o of off) o.visible = true;
-    for (const l of swap) { l.hi.visible = true; l.lo.visible = false; }
+    for (const l of swap) l.mirrored(false);
     water.material.uniforms.tRefl.value = rt.texture; water.material.uniforms.hasRefl.value = 1; mirror.ready = true;
   }
   function stopReflecting() { if (water) water.material.uniforms.hasRefl.value = 0; if (mirror) mirror.ready = false; }
 
   function dispose() {
     mirror?.rt.dispose();
-    group.traverse((o) => { if (o.isInstancedMesh) o.dispose(); });
+    group.traverse((o) => { if (o.isInstancedMesh) o.dispose(); }); finish.dispose();
     terrainGeo.dispose(); terrain.material.dispose(); sun.shadow.map?.dispose();
   }
 
   return {
     group, getHeight, slopeAt, exposureCount, losClear, trace, randomPointOnSide, spawnPointOnSide, resolveCollisions, supportHeight,
-    mapId, typeOf, standingOn, riverDistance, fairPair, fairFrom, fairCount, nearestFair, fairPairJob, fairFromJob, exposureJob, openJob, openAngle, clearView, inTheWay, hide,
+    mapId, def, finish, ceiling, typeOf, standingOn, riverDistance, fairPair, fairFrom, fairCount, nearestFair, fairPairJob, fairFromJob, exposureJob, openJob, openAngle, clearView, inTheWay, hide,
     map, bio, props, blockers, samples, terrain, sun, update, reflect, stopReflecting, dispose, trample,
     environment: (renderer) => skyEnvironment(renderer, dome, bio),
     view, fog, sky: bio.sky.horizon,
     // Map editor hooks: it owns its prop meshes and re-registers them here.
     offsets, offGrid, offsetAt, baseHeight, updateTerrainRegion, seat, dress, refreshScenery, refreshSamples,
     setProps(list) { // [{ data, mesh, r }]
-      blockers.length = 0; placed.length = 0;
+      blockers.length = 0; cells.clear(); placed.length = 0;
       levelGround(list.map((e) => e.data)); refreshMesh();
       for (const { data, mesh, r } of list) { seat(mesh, data.type, data.x, data.z, data.rot || 0, data.scale || 1); register(mesh, data.type, r); placed.push(data); }
       litter(); refreshSamples(); sun.shadow.needsUpdate = true;

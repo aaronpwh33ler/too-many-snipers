@@ -7,7 +7,7 @@ import { cutaway } from './prop-kit.js';
 
 export const ROUND_BULLET_TIME = 5.6, BULLET_TIME = 6.2;
 const LAUNCH = 0.4, FLIGHT = 0.55, ARRIVE = 0.13, IMPACT = LAUNCH + FLIGHT + ARRIVE;
-const UP = new THREE.Vector3(0, 1, 0);
+const UP = new THREE.Vector3(0, 1, 0), SMALL = 3.4; // metres from the middle of a thing to its corner: anything up to a container
 const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
 // closer, higher, round to the side: what the camera tries when its view is blocked
 const VIEWS = [[1, 0.8, 0], [0.75, 0.5, 0], [1, 0.5, 0.5], [1, 0.5, -0.5], [0.75, 1.4, 0], [0.8, 0.6, 1], [0.8, 0.6, -1], [0.5, 1, 0], [1, 2.4, 0], [0.8, 1, 1.7], [0.8, 1, -1.7], [0.55, 1.8, 0]];
@@ -36,7 +36,7 @@ function puffTex() {
 export class KillCam {
   // shooter / victim: { feet, pose, rig, yaw }. from, to: the bullet's path.
   constructor(game, { from, to, shooter, victim, onImpact, onFall }) {
-    Object.assign(this, { game, from: from.clone(), to: to.clone(), shooter, victim, onImpact, onFall, t: 0, fov: 70, hit: false, bits: [], own: [] });
+    Object.assign(this, { game, from: from.clone(), to: to.clone(), shooter, victim, onImpact, onFall, t: 0, fov: 70, hit: false, bits: [], own: [], undo: [] });
     this.dir = this.to.clone().sub(this.from); this.dist = this.dir.length(); this.dir.normalize();
     this.side = new THREE.Vector3().crossVectors(this.dir, UP).normalize();
     document.body.classList.add('cine');
@@ -169,6 +169,9 @@ export class KillCam {
       }
       for (const [i, most] of [[0, 1.5], [1, 3], [2, 1.5]]) this.angle[i] += clamp((this.want[i] - this.angle[i]) * (1 - Math.exp(-h * 5)), -most * h, most * h); // it glides round, it never whips
       place(this.angle, cam.position, rise);
+      if (now > (this.swept ?? 0)) { // small things that come between them step aside: a post, a barrel, a cactus
+        this.swept = now + 0.08; const small = w.inTheWay(cam.position, E.clone().setY(E.y - (this.hit ? 0.7 : 1))).filter((b) => b.rad < SMALL); if (small.length) this.undo.push(w.hide(small));
+      }
       cutaway.value = this.hit ? cam.position.distanceTo(E) + 0.4 * rise : 0; // right up to them once they lie still
       cam.lookAt(this.eyeOn.x, this.eyeOn.y - 0.3 * settle, this.eyeOn.z); // clear of the title
       this.fov = 50 - 9 * kick + 4 * settle; jolt(calm ? 0 : 0.17 * kick);
@@ -183,7 +186,7 @@ export class KillCam {
     a.copy(this.game.camera.position); a.y = w.getHeight(a.x, a.z); b.copy(body); b.y = w.getHeight(b.x, b.z);
   }
   dispose() {
-    cutaway.value = 0;
+    cutaway.value = 0; while (this.undo.length) this.undo.pop()();
     for (const o of this.own) { this.game.scene.remove(o); if (!o.isSprite) o.geometry.dispose(); o.material.dispose(); }
     document.body.classList.remove('cine');
   }

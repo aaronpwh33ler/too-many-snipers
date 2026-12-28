@@ -6,95 +6,17 @@
 
 import * as THREE from 'three';
 import { mulberry32 } from './rng.js';
-import { surf, box, part, boxGeo, gableGeo, shrubGeo, softFoliage, sprigTex, rockDetail, ENV } from './prop-kit.js';
-import { LOW } from './quality.js';
-import { getRockPaint, ROCK_MASK, terrainTexturesReady } from './terrain-textures.js';
-import { GLTFLoader } from '../lib/GLTFLoader.js';
-
-// ---------------- Real prop models (Meshy GLBs in /assets/props) ----------------
-// When a model is loaded, its builder returns a scaled clone instead of the
-// procedural placeholder. IMPORTANT: each builder draws the exact same rand()
-// sequence on both paths — multiplayer determinism depends on the call order.
-const MODEL_KEYS = ['deadTree', 'rock', 'rockCluster', 'crates', 'barrel', 'platform'];
-// Trees and logs built in Blender (tools/blender): leaf cards that share one
-// painted sheet, each with an authored far version.
-const NATURE_KEYS = ['pine', 'cityTree', 'log'];
-let carMats = null;
-let natureMat = null, natureTex = null;
-export const natureTexture = () => natureTex;
-const propModels = {}; // key -> normalized template (grounded at y=0, centered)
-let propModelsPromise = null;
-
-export function preloadPropModels() {
-  if (!propModelsPromise) {
-    const loader = new GLTFLoader();
-    const nature = new THREE.TextureLoader().loadAsync(new URL('../assets/props/nature.webp', import.meta.url).href).then((t) => {
-      t.flipY = false; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; natureTex = t;
-      natureMat = softFoliage(new THREE.MeshLambertMaterial({ color: LOW ? 0xb4bd96 : 0xffffff, map: t, vertexColors: true, side: THREE.DoubleSide, alphaTest: 0.5 }), 0.006);
-      return Promise.all(NATURE_KEYS.map((key) => loader.loadAsync(new URL(`../assets/props/${key}.glb`, import.meta.url).href).then(({ scene }) => {
-        const near = scene.getObjectByName('near').geometry, far = scene.getObjectByName('far').geometry;
-        near.userData.cards = true; near.userData.far = far; near.computeBoundingBox();
-        const wrap = new THREE.Group(); wrap.add(new THREE.Mesh(near, natureMat));
-        wrap.userData.size = near.boundingBox.getSize(new THREE.Vector3());
-        propModels[key] = wrap;
-      })));
-    }).catch((e) => console.warn('[props] nature models failed, using procedural:', e));
-    const car = loader.loadAsync(new URL('../assets/props/car.glb', import.meta.url).href).then(({ scene }) => {
-      const near = scene.getObjectByName('near'), src = near.material; near.geometry.userData.far = scene.getObjectByName('far').geometry;
-      src.map.anisotropy = 8;
-      // One sheet, any paint: its alpha marks bodywork, and only that takes the colour.
-      carMats = CARS.map((color) => {
-        const m = LOW ? new THREE.MeshLambertMaterial({ color, map: src.map }) : new THREE.MeshStandardMaterial({ color, map: src.map, roughnessMap: src.roughnessMap, metalnessMap: src.metalnessMap, roughness: 1, metalness: 1, envMapIntensity: 0.85 });
-        m.onBeforeCompile = (sh) => { sh.fragmentShader = sh.fragmentShader.replace('#include <map_fragment>', 'vec4 sheet = texture2D(map, vMapUv); diffuseColor = vec4(sheet.rgb * mix(vec3(1.), diffuseColor.rgb, saturate(sheet.a * 2. - 1.)), 1.);'); };
-        m.customProgramCacheKey = () => 'car-paint'; return m;
-      });
-      const wrap = new THREE.Group(); near.geometry.computeBoundingBox(); wrap.add(new THREE.Mesh(near.geometry, src)); wrap.userData.size = near.geometry.boundingBox.getSize(new THREE.Vector3());
-      propModels.car = wrap;
-    }).catch((e) => console.warn('[props] car failed, using procedural:', e));
-    propModelsPromise = Promise.all([nature, car, ...MODEL_KEYS.map((key) =>
-      loader.loadAsync(new URL(`../assets/props/${key}.glb`, import.meta.url).href).then((gltf) => {
-        const scene = gltf.scene;
-        scene.updateMatrixWorld(true);
-        scene.traverse((o) => {
-          if (o.isMesh) {
-            o.material.side = THREE.DoubleSide;
-            o.material.transparent = false;
-            o.material.opacity = 1;
-            o.material.depthWrite = true;
-            o.material.envMapIntensity = ENV;
-            if (key === 'barrel') o.material.roughness = 0.45; // the only metal model
-          }
-        });
-        const box = new THREE.Box3().setFromObject(scene);
-        scene.position.x -= (box.min.x + box.max.x) / 2;
-        scene.position.z -= (box.min.z + box.max.z) / 2;
-        scene.position.y -= box.min.y; // ground at y = 0
-        const wrap = new THREE.Group();
-        wrap.add(scene);
-        wrap.userData.size = box.getSize(new THREE.Vector3());
-        propModels[key] = wrap;
-      }).catch((e) => console.warn('[props] model failed, using procedural:', key, e))
-    )]);
-  }
-  return propModelsPromise;
-}
-
-export function propModelsReady() {
-  return Object.keys(propModels).length > 0;
-}
-
-// Scaled clone of a loaded model, or null → caller builds the procedural prop.
-function modelInstance(key, { height = null, width = null } = {}) {
-  const tpl = propModels[key];
-  if (!tpl) return null;
-  const inst = tpl.clone(true);
-  const size = tpl.userData.size;
-  let sc = 1;
-  if (height) sc = height / (size.y || 1);
-  else if (width) sc = width / (Math.max(size.x, size.z) || 1);
-  inst.scale.setScalar(sc);
-  return inst;
-}
+import { surf, box, part, boxGeo, gableGeo, opening, shrubGeo, leafMat } from './prop-kit.js';
+import { CARS, carPaint, modelInstance } from './prop-models.js';
+export { preloadPropModels, propModelsReady, natureTexture, paintRocks } from './prop-models.js';
+import { WILD } from './props/wild.js';
+import { ICEBOUND } from './props/ice.js';
+import { NIGHTCITY } from './props/city.js';
+import { SITE } from './props/site.js';
+import { WEST } from './props/west.js';
+import { DESERT } from './props/desert.js';
+import { TOWN } from './props/town.js';
+import { YARD } from './props/yard.js';
 
 const lamb = (col) => new THREE.MeshLambertMaterial({ color: col, flatShading: true });
 const trunkMat = lamb(0x5a4632);
@@ -221,19 +143,6 @@ export function makeContainer(rand) {
   return g;
 }
 
-// A window or door is a real frame around its pane, never sheets of paper on a
-// wall: at 200 m the depth buffer can't tell apart faces a few cm from each
-// other, and they flicker. Keep every visible layer 6 cm or more from the next.
-// `face` is the wall's z, `s` the way it faces.
-function opening(g, x, y, w, h, face, s, trim, fill, { bars = 0.12, tile = 0, sill = true, out = 0.2, inset = 0.08, cross = true } = {}) {
-  const z = (d) => s * (face + d / 2 - 0.03), deep = (d) => d + 0.06;
-  for (const k of [-1, 1]) box(g, bars, h + bars * 2, deep(out), trim, x + k * (w + bars) / 2, y, z(out));
-  box(g, w, bars, deep(out), trim, x, y + (h + bars) / 2, z(out));
-  if (sill) box(g, w, bars, deep(out), trim, x, y - (h + bars) / 2, z(out));
-  box(g, w, h, deep(inset), fill, x, y, z(inset), tile);
-  if (cross) box(g, 0.05, h, deep(inset + 0.07), trim, x, y, z(inset + 0.07));
-}
-
 export function makeWarehouse(rand) {
   const g = new THREE.Group();
   const w = 10 + rand() * 6, d = 8 + rand() * 5, h = 5 + rand() * 2.5;
@@ -354,7 +263,6 @@ export function makeHouse(rand) {
   return { g, r: Math.max(w, d) / 2 };
 }
 
-const CARS = [0xb1402f, 0x3d6a95, 0xc4c6c3, 0x4a5054, 0xb39a45, 0x5c7a5e];
 const CAR_FRONT = Math.PI / 2;
 const WHEEL = new THREE.CylinderGeometry(0.36, 0.36, 0.24, 12).rotateZ(Math.PI / 2), HUB = new THREE.CylinderGeometry(0.17, 0.17, 0.26, 8).rotateZ(Math.PI / 2);
 const cabin = (w, h, l, slopeF, slopeB) => {
@@ -365,7 +273,7 @@ const cabin = (w, h, l, slopeF, slopeB) => {
 const CABIN = cabin(1.66, 0.62, 2.35, 0.62, 0.38), GLASS = cabin(1.69, 0.44, 2.28, 0.46, 0.28);
 export function makeCar(rand) {
   const pick = (rand() * CARS.length) | 0, inst = modelInstance('car', { width: 4.6 });
-  if (inst) { const g = new THREE.Group(); inst.children[0].material = carMats[pick]; inst.rotation.y = CAR_FRONT; g.add(inst); return g; }
+  if (inst) { const g = new THREE.Group(); inst.children[0].material = carPaint(pick); inst.rotation.y = CAR_FRONT; g.add(inst); return g; }
   const g = new THREE.Group(), m = surf(CARS[pick], 'paint'), dark = surf(0x1f2326, 'rubber'), glass = surf(0x2d3d46, 'glass'), chrome = surf(0xb9bdbd, 'metal');
   box(g, 1.86, 0.52, 4.2, m, 0, 0.66, 0); box(g, 1.8, 0.16, 4.1, dark, 0, 0.38, 0);
   part(g, CABIN, m, 0, 1.21, 0.22); part(g, GLASS, glass, 0, 1.2, 0.22);
@@ -476,7 +384,6 @@ export function makeFence() {
 }
 
 const PLANT = shrubGeo(77, { lobes: 3, cards: 34, spread: 0.36, leaf: 0.24 });
-export const leafMat = softFoliage(new THREE.MeshLambertMaterial({ color: LOW ? 0xc9d8a4 : 0xffffff, vertexColors: true, side: THREE.DoubleSide, map: sprigTex(), alphaTest: 0.5 }), 0.012);
 export function makePlanter() {
   const g = new THREE.Group();
   box(g, 1.5, 0.55, 0.75, surf(0xb9b1a2, 'plain'), 0, 0.28, 0, 2); box(g, 1.6, 0.1, 0.85, surf(0xd0c9ba), 0, 0.55, 0);
@@ -538,7 +445,7 @@ export function makeSandbags() {
   for (let y = 0; y < 4; y++) for (let i = 0; i < 5 - (y > 2 ? 1 : 0); i++) { const a = -0.62 + (i + (y % 2) * 0.5) * 0.31; part(g, BAG, m, Math.sin(a) * 2.2, 0.14 + y * 0.25, 2 - Math.cos(a) * 2.2, 0, -a, 0); }
   return g;
 }
-const TIRE = new THREE.TorusGeometry(0.4, 0.17, 7, 14).rotateX(Math.PI / 2);
+const TIRE = new THREE.TorusGeometry(0.4, 0.17, 7, 14).rotateX(Math.PI / 2); TIRE.userData.far = new THREE.TorusGeometry(0.4, 0.17, 4, 8).rotateX(Math.PI / 2);
 export function makeTires(rand) { const g = new THREE.Group(), m = surf(0x2b2d2e, 'rubber'); for (const [x, z, n] of [[0, 0, 4], [1.05, 0.2, 2 + ((rand() * 2) | 0)], [0.4, 0.95, 2]]) for (let y = 0; y < n; y++) part(g, TIRE, m, x - 0.4 + (rand() - 0.5) * 0.12, 0.17 + y * 0.31, z - 0.3 + (rand() - 0.5) * 0.12); return g; }
 const POST = new THREE.CylinderGeometry(0.07, 0.11, 5.4, 8), POLE = new THREE.CylinderGeometry(0.13, 0.19, 9, 8);
 export function makeLamp() { const g = new THREE.Group(), d = surf(0x3a4244, 'metal'); part(g, POST, d, 0, 2.7, 0); box(g, 0.08, 0.08, 1.3, d, 0, 5.35, 0.6); box(g, 0.3, 0.14, 0.62, d, 0, 5.33, 1.2); box(g, 0.24, 0.05, 0.5, surf(0xffdca0, null, 7), 0, 5.24, 1.2); return g; }
@@ -563,62 +470,65 @@ export function makeDigger(rand) {
  *   oriented footprint instead, so you can stand flush against a wall.
  * penetrable: blocks sight but not bullets. decor: visual only.
  * foot: clearance radius the map generator keeps around it.
- * align: tilts with the slope. sink: metres buried so edges never float.
+ * align: tilts with the slope. slope: the steepest ground it is put on, as rise over
+ *   run (default: 0.27 for made things). sink: metres buried so edges never float.
+ * pad: half-size of the level ground it stands on, if not a square of `foot`.
+ * open: a structure you can walk into. Each child of its group is a solid of
+ *   its own; those marked userData.trim only stop eyes and bullets, never feet; userData.ramp
+ *   children (stairs, ramps, rubble) are walked on wherever they are low enough.
+ * airy: the whole prop is like that: seen and shot at, but walked through.
+ * afloat: sits at the water line, not on the ground. wheels: needs flat ground.
+ * of: what it sounds like, 'metal', 'wood' or 'dirt' (otherwise stone).
+ * A group may carry userData.lights (see finish.js) and userData.smoke.
  */
 export const CATALOG = {
-  pine: { make: makePine, block: () => 0.7, penetrable: true, foot: 1.9, sway: 0.004, sink: 0.15, label: 'Pine' },
-  cityTree: { make: makeCityTree, block: () => 0.5, penetrable: true, foot: 2.1, sway: 0.004, sink: 0.1, label: 'Broadleaf tree' },
-  deadTree: { make: makeDeadTree, block: () => 0.5, penetrable: true, foot: 1.4, sink: 0.1, label: 'Dead tree' },
-  bush: { make: makeBush, block: () => 0, penetrable: true, foot: 1.1, sink: 0.12, label: 'Bush' },
+  pine: { of: 'wood', make: makePine, block: () => 0.7, penetrable: true, foot: 1.9, sway: 0.004, sink: 0.15, label: 'Pine' },
+  cityTree: { of: 'wood', make: makeCityTree, block: () => 0.5, penetrable: true, foot: 2.1, sway: 0.004, sink: 0.1, label: 'Broadleaf tree' },
+  deadTree: { of: 'wood', make: makeDeadTree, block: () => 0.5, penetrable: true, foot: 1.4, sink: 0.1, label: 'Dead tree' },
+  bush: { of: 'dirt', make: makeBush, block: () => 0, penetrable: true, foot: 1.1, sink: 0.12, label: 'Bush' },
   rock: { make: makeRock, block: (r) => r * 0.95, mesh: true, foot: 2, sink: 0.25, label: 'Boulder' },
   outcrop: { make: makeOutcrop, block: (r) => r, mesh: true, foot: 5, sink: 0.4, label: 'Rock outcrop' },
   ruin: { make: makeRuin, box: true, foot: 3.6, sink: 0.25, label: 'Ruin wall' },
-  log: { make: makeLog, box: true, align: true, foot: 2.6, sink: 0.05, label: 'Fallen log' },
-  stump: { make: makeStump, block: () => 0.5, foot: 0.8, sink: 0.05, label: 'Stump' },
-  sandbags: { make: makeSandbags, box: true, align: true, foot: 1.8, sink: 0.03, label: 'Sandbags' },
+  log: { of: 'wood', make: makeLog, box: true, align: true, foot: 2.6, slope: 0.7, sink: 0.05, label: 'Fallen log' },
+  stump: { of: 'wood', make: makeStump, block: () => 0.5, foot: 0.8, slope: 0.7, sink: 0.05, label: 'Stump' },
+  sandbags: { of: 'dirt', make: makeSandbags, box: true, align: true, foot: 1.8, slope: 0.36, sink: 0.03, label: 'Sandbags' },
   barrier: { make: makeBarrier, box: true, align: true, foot: 1.6, sink: 0.03, label: 'Concrete barrier' },
-  container: { make: makeContainer, box: true, foot: 3.5, label: 'Container' },
-  warehouse: { make: makeWarehouse, box: true, foot: 8.5, label: 'Warehouse' },
-  building: { make: makeBuilding, box: true, foot: 6.6, label: 'Apartment block' },
-  house: { make: makeHouse, box: true, foot: 5.4, label: 'House' },
-  shed: { make: makeShed, box: true, foot: 2.6, label: 'Shed' },
-  tank: { make: makeTank, block: (r) => r, foot: 3.3, label: 'Tank' },
-  smokestack: { make: makeSmokestack, box: true, foot: 2.6, label: 'Smokestack' },
-  platform: { make: makePlatform, box: true, deck: true, foot: 3, label: 'Lookout deck' },
+  container: { of: 'metal', make: makeContainer, box: true, foot: 3.5, pad: [3.3, 1.6], label: 'Container' },
+  warehouse: { of: 'metal', make: makeWarehouse, box: true, foot: 8.5, pad: [8, 6.5], label: 'Warehouse' },
+  building: { make: makeBuilding, box: true, foot: 6.6, pad: [6.4, 6.4], label: 'Apartment block' },
+  house: { make: makeHouse, box: true, foot: 5.4, pad: [5.2, 3.8], label: 'House' },
+  shed: { of: 'wood', make: makeShed, box: true, foot: 2.6, label: 'Shed' },
+  tank: { of: 'metal', make: makeTank, block: (r) => r, foot: 3.3, label: 'Tank' },
+  smokestack: { of: 'metal', make: makeSmokestack, box: true, foot: 2.6, label: 'Smokestack' },
+  platform: { of: 'metal', make: makePlatform, box: true, deck: true, foot: 3, label: 'Lookout deck' },
   stoneBlock: { make: makeStoneBlock, box: true, foot: 2.5, sink: 0.1, label: 'Cut stone' },
-  orePile: { make: makeOrePile, block: (r) => r, mesh: true, foot: 3, sink: 0.2, label: 'Spoil heap' },
-  digger: { make: makeDigger, box: true, foot: 4.4, label: 'Excavator' },
-  timberStack: { make: makeTimberStack, box: true, align: true, foot: 2.6, label: 'Timber' },
-  crates: { make: makeCrates, box: true, foot: 1.8, label: 'Crates' },
-  pipes: { make: makePipes, box: true, align: true, foot: 3.2, label: 'Pipes' },
-  car: { make: makeCar, box: true, align: true, foot: 2.3, label: 'Car' },
-  barrel: { make: makeBarrel, block: () => 0.45, foot: 0.7, label: 'Barrel' },
+  orePile: { of: 'dirt', make: makeOrePile, block: (r) => r, mesh: true, foot: 3, sink: 0.2, label: 'Spoil heap' },
+  digger: { of: 'metal', make: makeDigger, box: true, foot: 4.4, label: 'Excavator' },
+  timberStack: { of: 'wood', make: makeTimberStack, box: true, align: true, foot: 2.6, label: 'Timber' },
+  crates: { of: 'wood', make: makeCrates, box: true, foot: 1.8, label: 'Crates' },
+  pipes: { of: 'metal', make: makePipes, box: true, align: true, foot: 3.2, label: 'Pipes' },
+  car: { of: 'metal', make: makeCar, box: true, align: true, wheels: true, foot: 2.3, slope: 0.2, label: 'Car' },
+  barrel: { of: 'metal', make: makeBarrel, block: () => 0.45, foot: 0.7, label: 'Barrel' },
   tires: { make: makeTires, box: true, foot: 1.2, label: 'Tires' },
-  spool: { make: makeSpool, block: () => 0.75, foot: 1, label: 'Spool' },
-  pallet: { make: makePallet, box: true, align: true, foot: 1.2, label: 'Pallet' },
-  hay: { make: makeHay, box: true, align: true, foot: 1, label: 'Hay bale' },
-  fence: { make: makeFence, box: true, align: true, foot: 1.6, sink: 0.05, label: 'Fence' },
-  planter: { make: makePlanter, box: true, foot: 1, label: 'Planter' },
-  bench: { make: makeBench, box: true, foot: 1.1, label: 'Bench' },
-  lamp: { make: makeLamp, block: () => 0.2, foot: 0.8, label: 'Street lamp' },
-  pole: { make: makePole, block: () => 0.3, foot: 0.9, sink: 0.2, label: 'Utility pole' },
-  tuft: { make: makeTuft, decor: true, foot: 0.5, label: 'Grass tuft' },
+  spool: { of: 'wood', make: makeSpool, block: () => 0.75, foot: 1, label: 'Spool' },
+  pallet: { of: 'wood', make: makePallet, box: true, align: true, foot: 1.2, label: 'Pallet' },
+  hay: { of: 'wood', make: makeHay, box: true, align: true, foot: 1, label: 'Hay bale' },
+  fence: { of: 'wood', make: makeFence, box: true, align: true, foot: 1.6, slope: 0.55, sink: 0.05, label: 'Fence' },
+  planter: { of: 'wood', make: makePlanter, box: true, foot: 1, label: 'Planter' },
+  bench: { of: 'wood', make: makeBench, box: true, foot: 1.1, label: 'Bench' },
+  lamp: { of: 'metal', make: makeLamp, block: () => 0.2, foot: 0.8, slope: 0.6, label: 'Street lamp' },
+  pole: { of: 'wood', make: makePole, block: () => 0.3, foot: 0.9, slope: 0.7, sink: 0.2, label: 'Utility pole' },
+  tuft: { of: 'dirt', make: makeTuft, decor: true, foot: 0.5, label: 'Grass tuft' },
   pebble: { make: makePebble, decor: true, foot: 0.4, label: 'Pebble' },
+  // Themed sets live in props/.
+  ...WILD, ...ICEBOUND, ...NIGHTCITY, ...SITE, ...WEST, ...DESERT, ...TOWN, ...YARD,
 };
+
+/** What a prop, or the bare ground (null), sounds like when hit or walked on. */
+export const madeOf = (type) => (!type ? 'dirt' : CATALOG[type]?.of || 'stone');
 
 /** Build one prop from its variant seed. Returns { g, r }. */
 export function buildProp(type, seed) {
   const made = CATALOG[type].make(mulberry32(seed >>> 0));
   return made.isObject3D ? { g: made, r: 0 } : made;
-}
-
-// Boulders take the same painted rock as the cliffs; patched once.
-export function paintRocks() {
-  if (terrainTexturesReady()) for (const key of ['rock', 'rockCluster']) propModels[key]?.traverse((o) => {
-    if (!o.isMesh || o.material.userData.painted) return;
-    o.material.userData.painted = true;
-    o.material.onBeforeCompile = (sh) => rockDetail(sh, getRockPaint(), ROCK_MASK);
-    o.material.customProgramCacheKey = () => 'painted-rock';
-    o.material.needsUpdate = true;
-  });
 }

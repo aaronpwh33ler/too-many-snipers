@@ -13,6 +13,7 @@ import { LOW } from './quality.js';
 import { Post } from './post.js';
 import { addRim } from './prop-kit.js';
 import * as sfx from './audio.js';
+import { madeOf } from './props-catalog.js';
 import { Ragdoll } from './ragdoll.js';
 import { KillCam, ROUND_BULLET_TIME, BULLET_TIME } from './killcam.js';
 import { EndScene, findStage } from './endscene.js';
@@ -122,7 +123,7 @@ export class Game {
     this.myRig = null;
     if (riggedReady()) {
       this.myRig = buildRigged(this.myPose, this.myGun, this.myColor);
-      this.myRig.group.visible = false;
+      this.myRig.group.visible = false; this.world.finish.dress(this.myRig.group, true);
       this.scene.add(this.myRig.group);
     }
 
@@ -134,7 +135,7 @@ export class Game {
     this.gunAdsPos = new THREE.Vector3(0.02, -0.15, -0.48);
     this.viewGun.position.copy(this.gunHipPos);
     this.viewGun.rotation.y = this.viewGunFlip + 0.06;
-    addRim(this.viewGun, this.world.bio.sky.mid, 0.55);
+    this.world.finish.dress(this.viewGun, true); addRim(this.viewGun, this.world.bio.sky.mid, 0.55);
     this.viewGun.traverse((o) => { o.castShadow = false; }); // no giant first-person shadows
     this.camera.add(this.viewGun);
     this.scene.add(this.camera);
@@ -194,7 +195,7 @@ export class Game {
     this.animate = this.animate.bind(this);
     requestAnimationFrame(this.animate);
 
-    sfx.ambience(this.world.mapId);
+    sfx.ambience(this.world.def.sound);
     this.startRound();
     this.requestLock();
   }
@@ -526,6 +527,7 @@ export class Game {
       this.enemy.riflePivot = riflePivot;
       this.enemy.muzzle = muzzle;
     }
+    this.world.finish.dress(this.enemy.group, true); // people stand in the same lamp light as everything else
     this.enemy.group.visible = wasVisible;
     this.enemy.group.position.copy(this.enemy.pos);
     this.scene.add(this.enemy.group);
@@ -736,7 +738,7 @@ export class Game {
     const hitEnemy = !!body && (!first || body.distance < first.distance);
     if (hitEnemy) first = body;
 
-    if (first && !hitEnemy) sfx.impact(sfx.materialOf(this.world.typeOf(first.object)), first.point, first.distance);
+    if (first && !hitEnemy) sfx.impact(madeOf(this.world.typeOf(first.object)), first.point, first.distance);
 
     const end = first ? first.point : this.camera.position.clone().addScaledVector(dir, 900);
     const muzzlePos = this.camera.position.clone()
@@ -798,10 +800,10 @@ export class Game {
       const d = Math.hypot(f.x - s.x, f.z - s.z);
       if (d < 3 && !this.airborne) s.gone += d; // a bigger jump is a respawn, not a step
       if ((s.slow -= dt) <= 0) { s.slow = 0.3; s.on = w.standingOn(f); sfx.riverDistance(w.riverDistance(f)); }
-      const hard = sfx.isHard(s.on);
+      const under = () => (/stone|metal/.test(madeOf(s.on)) ? 'stone' : (!s.on && w.def.sound.step) || 'dirt');
       if (this.airborne && !s.air) sfx.jump();
-      else if (!this.airborne && s.air) { s.on = w.standingOn(f); sfx.land(sfx.isHard(s.on)); }
-      else if (s.gone > { stand: 2.3, crouch: 1.6, prone: 1.1 }[this.myPose] * (d / Math.max(dt, 0.001) > 10 ? 1.35 : 1)) { s.gone = 0; sfx.step(hard, { stand: 1, crouch: 0.6, prone: 0.4 }[this.myPose]); }
+      else if (!this.airborne && s.air) { s.on = w.standingOn(f); sfx.land(under()); }
+      else if (s.gone > { stand: 2.3, crouch: 1.6, prone: 1.1 }[this.myPose] * (d / Math.max(dt, 0.001) > 10 ? 1.35 : 1)) { s.gone = 0; sfx.step(under(), { stand: 1, crouch: 0.6, prone: 0.4 }[this.myPose]); }
       s.air = this.airborne;
       if (s.pose !== this.myPose) sfx.stance();
     }
@@ -1049,6 +1051,8 @@ export class Game {
       if (this.airborne) {
         this.vy -= 22 * dt;
         this.me.feet.y += this.vy * dt;
+        const roof = this.world.ceiling(this.me.feet.x, this.me.feet.z, this.me.feet.y) - 1.8;
+        if (this.vy > 0 && this.me.feet.y > roof) { this.me.feet.y = roof; this.vy = 0; }
         if (this.vy <= 0 && this.me.feet.y <= support) {
           this.me.feet.y = support;
           this.airborne = false;
