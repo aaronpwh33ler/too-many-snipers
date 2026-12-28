@@ -2,6 +2,7 @@
 import * as THREE from 'three';
 import { surf, box, part, gableGeo, opening, bar, legs, unit, trim, wall, prefab, archGeo, hullGeo, variant, shrubGeo, softFoliage, leafMat, stoneGeo } from '../prop-kit.js';
 import { modelInstance, stonePaint } from '../prop-models.js';
+import { LOW } from '../quality.js';
 
 const CORE = new THREE.SphereGeometry(1, 8, 6), GREY = new THREE.MeshLambertMaterial({ color: 0x7d7f78, flatShading: true });
 const CUT = [];
@@ -35,9 +36,16 @@ const drystone = prefab(5, (r) => { // coping stones set on edge along the top
 });
 // A wall whose top has fallen away, as one solid. Holes: [from, to, sill, head].
 function broken(g, m, a, b, z, height, r, holes = [], turn = false, t = 0.62) {
-  const u = unit(g, 0, 0, 0), n = Math.max(1, Math.round((b - a) / 0.85)), w = (b - a) / n;
-  for (let i = 0; i < n; i++) { const x = a + w * (i + 0.5), h = height(x) * (0.9 + r() * 0.2), hole = holes.find((q) => x > q[0] && x < q[1]), put = (y0, y1) => { if (y1 - y0 > 0.05) turn ? box(u, t, y1 - y0, w + 0.02, m, z, (y0 + y1) / 2, x, 1.9) : box(u, w + 0.02, y1 - y0, t, m, x, (y0 + y1) / 2, z, 1.9); };
-    if (hole) { put(-0.5, hole[2]); put(hole[3], Math.max(h, hole[3] + 0.2)); } else put(-0.5, h); }
+  const u = unit(g, 0, 0, 0), bite = a + (0.25 + r() * 0.5) * (b - a), deep = 0.12 + r() * 0.2;
+  const put = (x, w, y0, y1, k = 1) => { if (y1 - y0 > 0.05) turn ? box(u, t * k, y1 - y0, w + 0.02, m, z, (y0 + y1) / 2, x, 1.9) : box(u, w + 0.02, y1 - y0, t * k, m, x, (y0 + y1) / 2, z, 1.9); };
+  // Uneven columns of stone between the window edges, a bite out of the top, and a loose stone left standing here and there.
+  const edges = [a, ...holes.flatMap((q) => [q[0], q[1]]).filter((x) => x > a && x < b), b].sort((p, q) => p - q);
+  for (let e = 0; e + 1 < edges.length; e++) for (let x0 = edges[e], end = edges[e + 1]; end - x0 > 0.01;) {
+    let w = 0.45 + r() * 0.75; if (end - x0 - w < 0.4) w = end - x0; const x = x0 + w / 2, hole = holes.find((q) => x > q[0] && x < q[1]); x0 += w;
+    const h = height(x) * (0.86 + r() * 0.26) * (1 - deep * Math.max(0, 1 - Math.abs(x - bite) / 0.9)), top = hole ? Math.max(h, hole[3] + 0.2) : h;
+    if (hole) { put(x, w, -0.5, hole[2]); put(x, w, hole[3], top); } else put(x, w, -0.5, h);
+    if (r() < 0.7) { const c = w * (0.3 + r() * 0.35); put(x + (r() < 0.5 ? -1 : 1) * (w - c) / 2, c, top - 0.02, top + 0.12 + r() * 0.3, 0.72 + r() * 0.24); }
+  }
 }
 function croft(rand) { // a cottage without its roof: walk in through the door or the fallen end
   const g = new THREE.Group(), m = surf(0xc6c0b2, 'rubble'), w = 4.3 + rand() * 0.8, d = 2.7, r = rand, low = (x) => 1.5 + 0.9 * Math.abs(x) / w;
@@ -55,10 +63,11 @@ function bothy(rand) { // whitewash, slate, a chimney at each end
     opening(g, 0, 1.02, 0.95, 1.85, d / 2, s, frame, paint, { tile: 1, sill: false, cross: false, out: 0.22, inset: 0.15 }); for (const x of [-w * 0.3, w * 0.3]) opening(g, x, 1.35, 0.85, 0.85, d / 2, s, frame, glass); }
   g.userData.smoke = [w / 2 - 0.32, h + 3.5, 0, 0.8, 0.05]; return { g, r: w / 2 };
 }
+const sm = (k) => k * k * (3 - 2 * k);
 function keep(rand) { // what a clan left behind: three sides of a tower
   const g = new THREE.Group(), m = surf(0xb6b0a2, 'rubble'), W = 3.3, top = 8.5 + rand() * 2.5, r = rand;
-  broken(g, m, -W, W, -W, (x) => top - 0.5 * (x + W), r, [[-0.5, 0.5, 3.4, 4.7]], false, 0.95); broken(g, m, -W, W, -W, (z) => top - 0.75 * (z + W), r, [[0.4, 1.3, 1.1, 2.2]], true, 0.95);
-  broken(g, m, -W, W, W, (z) => 5.6 - 0.62 * (z + W), r, [[-1.4, -0.4, 3.0, 4.2]], true, 0.95); broken(g, m, -W, -1, W, (x) => 3.2 + x * 0.6, r, [], false, 0.95); broken(g, m, 1, W, W, () => 0.9, r, [], false, 0.95);
+  const fall = (x, most) => top - most * sm((x + W) / (2 * W)) - 0.5 * Math.sin(x * 2.6) ** 2; broken(g, m, -W, W, -W, (x) => fall(x, 3.2), r, [[-0.5, 0.5, 3.4, 4.7]], false, 0.95); broken(g, m, -W, W, -W, (z) => fall(z, 5.4), r, [[0.4, 1.3, 1.1, 2.2]], true, 0.95);
+  broken(g, m, -W, W, W, (z) => 5.6 - 4.1 * sm((z + W) / (2 * W)), r, [[-1.4, -0.4, 3.0, 4.2]], true, 0.95); broken(g, m, -W, -1, W, (x) => 3.2 + x * 0.6, r, [], false, 0.95); broken(g, m, 1, W, W, () => 0.9, r, [], false, 0.95);
   const l = unit(g); box(l, W * 2 - 0.8, 0.3, 0.35, m, 0, 3.0, -W + 0.6, 1.9); for (let i = 0; i < 6; i++) rockAt(g, 0.9 + rand() * 0.9, (rand() - 0.3) * 5, -0.2, W + 0.3 + rand() * 1.7, 1, 0.75, 1, rand() * 6);
   return { g, r: W };
 }
@@ -71,7 +80,8 @@ const CANVAS = [0xc98b3f, 0x7b8355, 0x4f7d8a, 0xb85a3c];
 const tent = prefab(4, (r, i) => { // two flaps hang open on the dark inside
   const g = new THREE.Group(), c = surf(CANVAS[i], 'plain'), rope = surf(0xd8cfb8), L = 2.7; part(g, gableGeo(L, 1.5, 2.3, 4), c); part(g, gableGeo(L + 0.14, 0.98, 0.78, 4), surf(0x241f1b)); for (const s of [-1, 1]) { box(g, 0.07, 1.62, 0.07, surf(0x8a6a48), s * (L / 2 + 0.06), 0.81, 0); trim(bar(g, rope, [s * L / 2, 1.5, 0], [s * (L / 2 + 1.1), 0.02, 0], 0.025)); for (const x of [-1, 1]) trim(bar(g, rope, [x * L / 2, 0.8, s * 0.55], [x * L / 2 * 1.12, 0.02, s * 1.75], 0.025)); } return g;
 });
-const campfire = prefab(2, (r) => { const g = new THREE.Group(), l = surf(0x3a2a20, 'planks'); for (let i = 0; i < 9; i++) { const a = i / 9 * 6.283; rockAt(g, 0.38 + r() * 0.12, Math.cos(a) * 0.62, -0.04, Math.sin(a) * 0.62, 1, 0.8, 1, a); } for (let i = 0; i < 5; i++) { const a = i / 5 * 6.283 + 0.3; bar(g, l, [Math.cos(a) * 0.5, 0.05, Math.sin(a) * 0.5], [Math.cos(a) * -0.08, 0.42, Math.sin(a) * -0.08], 0.1); } part(g, new THREE.IcosahedronGeometry(0.2, 0), surf(0xff7a28, null, 3), 0, 0.1, 0); g.userData.smoke = [0, 0.5, 0, 0.42, 0]; g.userData.lights = [[0, 0.6, 0, '#ff8a3a', 9, 1.1]]; return { g, r: 0.75 }; });
+const TONGUE = new THREE.LatheGeometry([[0, 0], [0.85, 0.1], [1, 0.26], [0.62, 0.58], [0.24, 0.84], [0, 1]].map((p) => new THREE.Vector2(...p)), 7), FLAME = new THREE.MeshBasicMaterial({ color: new THREE.Color(0xff6a14).multiplyScalar(LOW ? 1.1 : 2.4) }), HOT = new THREE.MeshBasicMaterial({ color: new THREE.Color(0xffb52e).multiplyScalar(LOW ? 1.1 : 2.4) });
+const campfire = prefab(2, (r) => { const g = new THREE.Group(), l = surf(0x3a2a20, 'planks'); for (let i = 0; i < 9; i++) { const a = i / 9 * 6.283; rockAt(g, 0.38 + r() * 0.12, Math.cos(a) * 0.62, -0.04, Math.sin(a) * 0.62, 1, 0.8, 1, a); } for (let i = 0; i < 5; i++) { const a = i / 5 * 6.283 + 0.3; bar(g, l, [Math.cos(a) * 0.5, 0.05, Math.sin(a) * 0.5], [Math.cos(a) * -0.08, 0.42, Math.sin(a) * -0.08], 0.1); } for (let i = 0; i < 6; i++) { const a = i * 1.26, h = i ? 0.34 + r() * 0.24 : 0.3, d = i ? 0.13 : 0, w = i ? 0.09 + r() * 0.03 : 0.15, f = part(g, TONGUE, i ? FLAME : HOT, Math.cos(a) * d, 0.03, Math.sin(a) * d); f.scale.set(w, h, w); f.rotation.set(Math.sin(a) * -0.22, 0, Math.cos(a) * 0.22); } g.userData.smoke = [0, 0.5, 0, 0.42, 0]; g.userData.lights = [[0, 0.6, 0, '#ff8a3a', 9, 1.1]]; return { g, r: 0.75 }; });
 function lookout(rand) { // fire watch: walk between the legs
   const g = new THREE.Group(), w = surf(0x8a6a4a, 'planks'), h = 5.2 + rand() * 1.4, wall_ = surf(0x6f7d5a, 'planks'), glass = surf(0x3a4d57, 'glass'); legs(g, w, 2, 1.55, h, 0.24, 2, 0.12);
   const u = unit(g, 0, h, 0); box(u, 4.4, 0.2, 4.4, w, 0, 0.1, 0, 1.2); box(u, 2.9, 1, 2.9, wall_, 0, 0.7, 0, 1.6); box(u, 2.74, 0.95, 2.74, glass, 0, 1.65, 0); for (const x of [-1.38, 0, 1.38]) for (const z of [-1.38, 0, 1.38]) if (x || z) box(u, 0.12, 1, 0.12, w, x, 1.66, z); part(u, new THREE.ConeGeometry(2.75, 1.15, 4).rotateY(Math.PI / 4), surf(0x7a4a34, 'shingle'), 0, 2.7, 0); box(u, 3.8, 0.1, 3.8, w, 0, 2.15, 0, 1.2);
@@ -104,8 +114,8 @@ export const WILD = {
   bothy: { make: bothy, box: true, foot: 5.2, pad: [5, 3], label: 'Bothy' },
   keep: { make: keep, open: true, foot: 5, pad: [4, 4], sink: 0.1, label: 'Ruined tower' },
   peat: { of: 'dirt', make: peat, box: true, align: true, foot: 1.5, slope: 0.36, sink: 0.05, label: 'Peat stack' },
-  rowboat: { of: 'wood', make: rowboat, box: true, align: true, foot: 1.9, sink: 0.05, label: 'Rowing boat' },
-  canoe: { of: 'wood', make: canoe, box: true, align: true, foot: 2, label: 'Canoe' },
+  rowboat: { of: 'wood', make: rowboat, box: true, align: true, foot: 1.9, pad: [2, 0.7], sink: 0.05, label: 'Rowing boat' },
+  canoe: { of: 'wood', make: canoe, box: true, align: true, foot: 2, pad: [2.4, 0.5], label: 'Canoe' },
   jetty: { of: 'wood', make: jetty, box: true, afloat: true, foot: 3, label: 'Jetty' },
   tent: { of: 'dirt', make: tent, box: true, align: true, penetrable: true, foot: 1.9, slope: 0.32, sink: 0.04, label: 'Tent' },
   campfire: { make: campfire, block: (r) => r, foot: 1.1, slope: 0.2, sink: 0.03, label: 'Campfire' },

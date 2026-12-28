@@ -196,6 +196,14 @@ const night = once(() => canvasTex(1024, 1024, (g, w, h, r, glow, gloss) => {
   }
 }, { lit: true }));
 
+// A furnace mouth: coals burning behind an iron grate.
+const embers = once(() => canvasTex(128, 160, (g, w, h, r, glow) => {
+  g.fillStyle = '#1d100b'; g.fillRect(0, 0, w, h); const gr = glow.createRadialGradient(w / 2, h * 0.72, 4, w / 2, h * 0.6, h * 0.66); for (const [k, c] of [[0, '#ffd27a'], [0.22, '#ff8a22'], [0.55, '#d63c08'], [0.85, '#5a1204'], [1, '#160402']]) gr.addColorStop(k, c); glow.fillStyle = gr; glow.fillRect(0, 0, w, h);
+  for (let i = 0; i < 120; i++) { const x = r() * w, y = h * (0.42 + r() * 0.62), s = 4 + r() * 8; glow.fillStyle = `rgba(${60 + r() * 60 | 0},12,2,${0.25 + r() * 0.4})`; glow.beginPath(); glow.ellipse(x, y, s, s * 0.7, r() * 3, 0, 7); glow.fill(); glow.strokeStyle = 'rgba(255,170,70,.5)'; glow.lineWidth = 1.2; glow.stroke(); }
+  for (let i = 0; i < 26; i++) { const x = r() * w, y = h * (0.2 + r() * 0.4), l = 14 + r() * 34; glow.fillStyle = `rgba(255,${120 + r() * 80 | 0},40,${0.12 + r() * 0.2})`; glow.beginPath(); glow.moveTo(x - 6, y + l); glow.quadraticCurveTo(x - 4, y + l * 0.4, x + (r() - 0.5) * 12, y); glow.quadraticCurveTo(x + 5, y + l * 0.5, x + 6, y + l); glow.fill(); } // tongues of flame
+  for (const q of [g, glow]) { q.fillStyle = q === g ? '#2b2624' : '#000'; for (let i = 0; i < 5; i++) q.fillRect(12 + i * 24, 0, 7, h); q.fillRect(0, h * 0.34, w, 9); q.fillRect(0, 0, w, 8); q.fillRect(0, h - 7, w, 7); q.fillRect(0, 0, 7, h); q.fillRect(w - 7, 0, 7, h); }
+}, { lit: true }));
+
 // Signs: every board in the game shares one sheet per style. Cells are listed by kind.
 const NEON = [['HOTEL', '#ff4f9a'], ['NOODLES', '#ffb02e'], ['ARCADE', '#b768ff'], ['BAR', '#35e4ff'], ['CINEMA', '#ff5468'], ['24 HOURS', '#62ff9e'], ['JAZZ CLUB', '#4f9bff'], ['GARAGE', '#ff8a3d']];
 const SLIM = [['HOTEL', '#ff4f9a'], ['BAR', '#35e4ff'], ['RAMEN', '#ff6b4a'], ['CLUB', '#b768ff'], ['SUSHI', '#62ff9e'], ['LOANS', '#ffd23e'], ['MOTEL', '#4f9bff'], ['TEA', '#7dffd8']];
@@ -242,8 +250,8 @@ const FINISH = {
 };
 const TEXFINISH = { corrugated: { metalness: 0.35, envMapIntensity: 0.7 }, facade: { envMapIntensity: 0.9 } };
 export const ENV = 0.5; // sky reflection strength on ordinary surfaces
-const SHINE = { facade: 1.9, night: LOW ? 1.15 : 2.1, neon: LOW ? 1.7 : 4.2 }; // how brightly the lit parts burn
-const TEX = { facade, glazed, corrugated, planks, stone, rubble, plain, cactus, shingle, brick, night, neon, boards };
+const SHINE = { facade: 1.9, night: LOW ? 1.15 : 2.1, neon: LOW ? 1.7 : 4.2, embers: LOW ? 1.3 : 3 }; // how brightly the lit parts burn
+const TEX = { facade, glazed, corrugated, planks, stone, rubble, plain, cactus, shingle, brick, night, neon, boards, embers };
 const cache = new Map();
 /** Cached material: a tint over a painted surface or a bare finish. */
 export function surf(color, tex = null, glow = 0) {
@@ -345,7 +353,7 @@ export function bar(g, mat, a, b, w, d = w) {
 /** A flight climbing toward +z from (x, y, z), as one walkable solid. */
 export function stairs(g, mat, x, y, z, w, rise, run, { ry = 0, side = null } = {}) {
   const u = unit(g, x, y, z, ry, true), n = Math.max(2, Math.round(rise / 0.3));
-  for (let i = 0; i < n; i++) box(u, w, 0.12, run / n + 0.05, mat, 0, (i + 1) * rise / n - 0.06, (i + 0.5) * run / n, 1.2);
+  for (let i = 0; i < n; i++) { const t = i ? 0.12 : rise / n + 0.02; box(u, w, t, run / n + 0.05, mat, 0, (i + 1) * rise / n - t / 2, (i + 0.5) * run / n, 1.2); }
   const str = side || mat; for (const s of [-1, 1]) { const b = bar(u, str, [s * (w / 2 + 0.05), 0.02, -0.05], [s * (w / 2 + 0.05), rise - 0.12, run], 0.08, 0.26); b.userData.skip = 1; }
   return u;
 }

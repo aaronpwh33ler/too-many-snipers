@@ -81,7 +81,7 @@ function headframe(rand) { // pit head, with the winding house beside it
   const u = unit(g, 0, 0, -6.6); box(u, 4, 2.7, 3, GREY, 0, 1.35, 0, 2); pitched(u, 4.4, 3, 2.7, 1, surf(0x9a6a4a, 'corrugated')); for (const s of [-1, 1]) opening(u, s * 0.8, 1.5, 0.9, 0.9, 1.5, s, CREAM, GLASS); return { g, r: 2.2 };
 }
 function adit(rand) { // timbered mouth of a mine, set into the slope behind it
-  const g = new THREE.Group(), dark = surf(0x120e0b); box(g, 2.7, 2.7, 0.3, dark, 0, 1.35, -0.3); for (const z of [0, 0.9]) { for (const s of [-1, 1]) box(g, 0.32, 2.8, 0.32, OLD, s * 1.4, 1.35, z, 1); box(g, 3.7, 0.34, 0.34, OLD, 0, 2.9, z, 1); } for (const x of [-0.9, -0.3, 0.3, 0.9]) box(g, 0.5, 0.08, 1.6, WOOD, x * 1.3, 3.1, 0.4, 1); for (const s of [-1, 1]) box(g, 0.08, 0.1, 4, IRON, s * 0.36, 0.08, 1.7); for (let z = 0; z < 3.6; z += 0.6) box(g, 1.15, 0.08, 0.2, OLD, 0, 0.02, z, 1);
+  const g = new THREE.Group(), dark = surf(0x120e0b); box(g, 2.7, 2.7, 0.3, dark, 0, 1.35, -0.3); for (const z of [0, 0.9]) { for (const s of [-1, 1]) box(g, 0.32, 2.8, 0.32, OLD, s * 1.4, 1.35, z, 1); box(g, 3.7, 0.34, 0.34, OLD, 0, 2.9, z, 1); } for (const x of [-0.9, -0.3, 0.3, 0.9]) box(g, 0.5, 0.08, 1.6, WOOD, x * 1.3, 3.1, 0.4, 1); for (const s of [-1, 1]) box(g, 0.08, 0.1, 3.4, IRON, s * 0.36, 0.08, 1.4); for (let z = 0; z < 3; z += 0.6) box(g, 1.15, 0.08, 0.2, OLD, 0, 0.02, z, 1);
   for (const [x, w, y, z] of [[-2.6, 2.4, -0.3, 0], [2.7, 2.6, -0.3, -0.1], [-1.4, 2.2, 2.5, -0.8], [1.5, 2.3, 2.5, -0.7], [0, 2.6, 2.8, -1.2], [-3.4, 1.6, -0.2, 1], [3.5, 1.4, -0.2, 0.9]]) rockAt(g, w, x, y, z, 1, 1.15, 1, rand() * 6); return { g, r: 2.8 };
 }
 const minecart = prefab(3, (r, i) => { const g = new THREE.Group(), o = surf([0x8a7a66, 0xb8873a, 0x5a5148][i], 'plain'); for (const s of [-1, 1]) box(g, 3.6, 0.1, 0.08, IRON, 0, 0.14, s * 0.36); for (let x = -1.6; x < 1.8; x += 0.62) box(g, 0.2, 0.09, 1.15, OLD, x, 0.05, 0, 1); const u = new THREE.Group(); u.position.x = (i - 1) * 0.4; g.add(u); box(u, 1.5, 0.14, 0.7, IRON, 0, 0.44, 0); box(u, 1.6, 0.68, 0.95, surf(0x7a5a44, 'plain'), 0, 0.86, 0, 1.2); box(u, 1.72, 0.08, 1.06, IRON, 0, 1.2, 0); for (const x of [-0.45, 0.45]) for (const s of [-1, 1]) part(u, new THREE.CylinderGeometry(0.2, 0.2, 0.08, 12).rotateX(Math.PI / 2), IRON, x, 0.32, s * 0.38); const l = part(u, new THREE.IcosahedronGeometry(0.62, 1), o, 0, 1.2, 0); l.scale.set(1.15, 0.42, 0.68); return g; });
@@ -108,7 +108,7 @@ export const WEST = {
   barn: { of: 'wood', make: barn, open: true, foot: 6.8, pad: [5.4, 6.2], label: 'Barn' },
   watertower: { of: 'wood', make: watertower, open: true, foot: 2.9, pad: [2.3, 2.5], label: 'Water tower' },
   windpump: { of: 'metal', make: windpump, open: true, foot: 2.4, pad: [2.6, 1.6], label: 'Wind pump' },
-  wagon: { of: 'wood', make: wagon, box: true, align: true, wheels: true, foot: 2.3, slope: 0.12, label: 'Covered wagon' },
+  wagon: { of: 'wood', make: wagon, box: true, align: true, wheels: true, foot: 2.3, pad: [1, 1.8], slope: 0.12, label: 'Covered wagon' },
   cart: { of: 'wood', make: cart, box: true, align: true, wheels: true, foot: 1.7, slope: 0.18, label: 'Cart' },
   kegs: { of: 'wood', make: kegs, box: true, align: true, foot: 0.95, label: 'Kegs' },
   saguaro: { of: 'dirt', make: saguaro, block: () => 0.32, foot: 1.1, slope: 0.9, sink: 0.1, label: 'Saguaro' },
@@ -116,7 +116,7 @@ export const WEST = {
   hitch: { of: 'wood', make: hitch, box: true, align: true, foot: 1.8, sink: 0.05, label: 'Hitching rail' },
   outhouse: { of: 'wood', make: outhouse, box: true, foot: 1.1, label: 'Outhouse' },
   headframe: { of: 'wood', make: headframe, open: true, foot: 5, pad: [3, 8.4], label: 'Mine headframe' },
-  adit: { of: 'wood', make: adit, box: true, foot: 3.4, pad: [3, 2], sink: 0.1, label: 'Mine entrance' },
+  adit: { of: 'wood', make: adit, box: true, foot: 3.4, pad: [3.6, 3], sink: 0.1, label: 'Mine entrance' },
   minecart: { of: 'metal', make: minecart, box: true, align: true, foot: 1.9, slope: 0.14, label: 'Mine cart' },
   graves: { make: graves, box: true, align: true, foot: 2, slope: 0.36, sink: 0.04, label: 'Graves' },
   track: { of: 'metal', make: track, decor: true, align: true, foot: 1.4, slope: 0.12, sink: 0.05, label: 'Railway track' },

@@ -230,9 +230,13 @@ front, so a player lying down still sees out; keep `decor` things under about 0.
 | `mesh` | Boulders: collide and climb on the actual surface. |
 | `align` / `sink` | Tilts with the slope / buried this many metres. |
 | `foot` | Clearance the generator keeps around it. |
+| `pad` | Half its real length and width, where `foot` is too round: the ground levelled under a building, or all of something long that needs support. |
 | `slope` | Steepest ground the generator puts it on, as rise over run (made things: 0.27, about 15°). |
 | `open` | You can walk in: every direct child of the group is its own solid (`unit`, `stairs`, `trim` in `prop-kit.js`). |
 | `airy` | No collision, but it stops eyes and bullets, like the `trim` parts of an open structure. |
+
+Nothing may hang in the air: `seat` in `world.js` lets things down until no corner does and
+stretches walls and legs to the ground; `uneven` in `mapgen.js` skips spots too rough for that.
 
 ---
 

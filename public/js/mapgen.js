@@ -14,12 +14,22 @@ const R = (v) => Math.round(v * 100) / 100;
 
 // Nobody stacks bricks on a bank: made things want near-level ground under all of
 // them, unless the ground gets levelled for them (see levelGround in world.js).
-export const levelled = (e) => !!(e.box || e.open) && !e.align && !e.afloat && e.foot >= 2.5;
+export const levelled = (e) => !!(e.box || e.open || e.pad) && !e.align && !e.afloat && e.foot >= 2.5;
 export const steepest = (e) => e.slope ?? (e.afloat ? 99 : e.penetrable ? 1.5 : e.mesh ? 0.95 : levelled(e) ? 0.7 : 0.27);
 /** How far the ground runs downhill under a prop's own footprint, as rise over run. */
 export function lean(ground, e, x, z, rot, k) {
   const [hx, hz] = (e.pad || [e.foot * 0.7, e.foot * 0.7]).map((v) => Math.max(0.6, v * k)), c = Math.cos(rot), n = Math.sin(rot);
   return Math.hypot((ground(x + c * hx, z - n * hx) - ground(x - c * hx, z + n * hx)) / (2 * hx), (ground(x + n * hz, z + c * hz) - ground(x - n * hz, z - c * hz)) / (2 * hz));
+}
+
+/** How far something reaches from its middle. */
+export const reach = (e) => Math.max(e.foot, ...(e.pad || [0]));
+/** How far a corner or the middle of something would hang in the air, in metres, lying on the slope as well as it can (or upright). */
+export function uneven(ground, e, x, z, rot, k) {
+  const [hx, hz] = (e.pad || [e.foot * 0.7, e.foot * 0.7]).map((v) => Math.max(0.6, v * k)), c = Math.cos(rot), n = Math.sin(rot), h = (a, b) => ground(x + c * a + n * b, z - n * a + c * b);
+  const F = h(0, hz), B = h(0, -hz), R = h(hx, 0), L = h(-hx, 0), up = !e.align, mid = up ? h(0, 0) : (F + B + R + L) / 4; let gap = mid - h(0, 0);
+  for (const i of [-1, 1]) for (const j of [-1, 1]) gap = Math.max(gap, mid + (up ? 0 : i * (R - L) / 2 + j * (F - B) / 2) - h(i * hx, j * hz));
+  return gap;
 }
 
 export function generateProps({ rand, land, def, map, ground, steep, density = 1 }) {
@@ -47,7 +57,7 @@ export function generateProps({ rand, land, def, map, ground, steep, density = 1
     if (kind) while (((mulberry32(v)() * kind[1]) | 0) !== kind[0]) v = (v + 0x9e3779b9) >>> 0; // [i, n]: the i-th of the prop's n variants
     if (!any) {
       if (!inside(x, z) || (!onRoad && road(x, z) > 0.35)) return false;
-      const most = steepest(e); if (steep(x, z) > Math.max(most, 0.3) || (most < 0.6 && lean(ground, e, x, z, rot, scale) > most)) return false;
+      const most = steepest(e); if (steep(x, z) > Math.max(most, 0.3) || (most < 0.6 && lean(ground, e, x, z, rot, scale) > most) || (e.align && reach(e) >= 1.5 && uneven(ground, e, x, z, rot, scale) > 0.3)) return false;
       if (!wet && ground(x, z) < map.waterY + 1.1 * s) return false;
       if (gap > 0 && blocked(x, z, r * gap)) return false;
     }

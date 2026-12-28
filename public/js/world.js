@@ -13,7 +13,7 @@ import { mulberry32, makeNoise } from './rng.js';
 import { CATALOG, buildProp, paintRocks, natureTexture } from './props-catalog.js';
 import { makeLandform, sstep, clamp, lerp } from './terrain-gen.js';
 import { MAPS, mapById } from './maps/index.js';
-import { generateProps, levelled, steepest, lean } from './mapgen.js';
+import { generateProps, levelled, steepest, lean, uneven, reach } from './mapgen.js';
 import { getTerrainTex, getTerrainRelief, terrainTexturesReady, rockMix, rockSun } from './terrain-textures.js';
 import { Finish } from './finish.js';
 import { LOW, buildLights, buildSky, buildWater, batchProps, hideDrawn, buildGrass, buildFerns, buildClutter, buildFarForest, groundMaterial, simplified, skyEnvironment, sunVector, trample } from './scenery.js';
@@ -233,15 +233,15 @@ export function buildWorld(seed, mapId = 'canyon', level = null) {
   // Seat a prop on the ground: buried a little so edges never float, tilted
   // with the slope if it's something that would lie on it.
   const spans = new Map();
-  function span(type, g) { // half its length along its own x and z, at scale 1
+  function span(type, g) { // half its length along its own x and z, at scale 1, and its height
     if (!spans.has(type)) {
       g.position.set(0, 0, 0); g.quaternion.identity(); g.updateMatrixWorld(true); _box.setFromObject(g); const k = g.scale.x || 1;
-      spans.set(type, [Math.max(-_box.min.x, _box.max.x), Math.max(-_box.min.z, _box.max.z)].map((v) => clamp(v * 0.85 / k, 0.5, CATALOG[type].foot * 1.2)));
+      spans.set(type, [...[Math.max(-_box.min.x, _box.max.x), Math.max(-_box.min.z, _box.max.z)].map((v) => clamp(v * 0.85 / k, 0.5, CATALOG[type].foot * 1.2)), _box.max.y / k]);
     }
     return spans.get(type);
   }
   function seat(g, type, x, z, rot, scale = 1) {
-    const e = CATALOG[type];
+    const e = CATALOG[type]; span(type, g);
     if (e.afloat) { // bridges and boats sit by the water, whatever the bed does under them
       g.position.set(x, map.waterY - (e.sink || 0) * scale, z); g.scale.setScalar(scale); g.quaternion.setFromAxisAngle(_up, rot); g.updateMatrixWorld(true); return;
     }
@@ -259,6 +259,25 @@ export function buildWorld(seed, mapId = 'canyon', level = null) {
       g.quaternion.premultiply(_q.setFromUnitVectors(_up, _n.set(-hx, 2 * d, -hz).normalize()));
     }
     g.updateMatrixWorld(true);
+    if (e.mesh || e.penetrable || e.decor) return; let left = 0;
+    if (!levelled(e)) { // uneven ground leaves a corner in the air: let it down until none is, as far as its height allows
+      const [sx, sz, tall] = spans.get(type), [lx, lz] = e.pad || [sx * 1.12, sz * 1.12]; let gap = 0;
+      for (const a of [-lx, lx]) for (const b of [-lz, lz]) { _v.set(a, 0, b).applyMatrix4(g.matrixWorld); gap = Math.max(gap, _v.y - getHeight(_v.x, _v.z)); }
+      if (gap > 0.06) { const down = Math.min(gap - 0.04, 0.5, tall * scale * 0.3); left = gap - down; g.position.y -= down; g.updateMatrixWorld(true); }
+    }
+    if (!e.align && (e.open || e.pad || levelled(e) || left > 0.08)) plant(g);
+  }
+  // Legs and walls reach down to the ground, wherever it falls away under them.
+  const _own = new THREE.Matrix4();
+  function plant(g) {
+    g.traverse((o) => {
+      if (!o.isMesh) return; const flat = o.userData.flat ??= o.geometry, p = flat.attributes.position; let q = null; if (o.geometry !== flat) { o.geometry.dispose(); o.geometry = flat; }
+      for (let i = 0; i < p.count; i++) {
+        if (_n.fromBufferAttribute(p, i).applyMatrix4(o.matrixWorld).y > g.position.y + 0.12 * g.scale.y) continue; const gap = _n.y - getHeight(_n.x, _n.z); if (gap < 0.03) continue;
+        if (!q) { q = o.geometry = flat.clone(); q.userData = {}; q.boundingBox = q.boundingSphere = null; _own.copy(o.matrixWorld).invert(); }
+        _n.y -= gap + 0.1; _n.applyMatrix4(_own); q.attributes.position.setXYZ(i, _n.x, _n.y, _n.z);
+      }
+    });
   }
 
   // Sightlines are tested thousands of times a second; dense models use a
@@ -344,7 +363,7 @@ export function buildWorld(seed, mapId = 'canyon', level = null) {
 
   let props = level && Array.isArray(level.props) ? level.props.filter((p) => CATALOG[p.type]) : dress();
   // Levelling the ground for a house cuts a bank beside it; nothing is left standing on one.
-  const onBank = (p, e) => { const most = steepest(e); return most < 0.6 && lean(getHeight, e, p.x, p.z, p.rot || 0, p.scale || 1) > most + 0.12; };
+  const onBank = (p, e) => { const most = steepest(e); if ((e.align ? reach(e) >= 1.5 && !e.mesh : !(e.mesh || e.penetrable || e.decor || e.afloat || levelled(e))) && uneven(getHeight, e, p.x, p.z, p.rot || 0, p.scale || 1) > (e.align ? 0.5 : 0.95)) return true; return most < 0.6 && lean(getHeight, e, p.x, p.z, p.rot || 0, p.scale || 1) > most + 0.12; };
   // No car parked with its wheels in the air: the ground under it must be near enough flat.
   const parks = (p) => {
     const c = Math.cos(p.rot || 0), n = Math.sin(p.rot || 0), h = (a, b) => getHeight(p.x + n * a + c * b, p.z + c * a - n * b), q = [h(1.6, 0.8), h(1.6, -0.8), h(-1.6, 0.8), h(-1.6, -0.8)], mid = (q[0] + q[1] + q[2] + q[3]) / 4;

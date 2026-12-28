@@ -53,7 +53,7 @@ function signalbox(rand) {
 function furnace(rand) {
   const g = new THREE.Group(), m = surf(0x6e4634, 'plain'), u = unit(g); box(u, 7, 1, 7, CONC, 0, 0.2, 0, 3); part(u, new THREE.CylinderGeometry(2.7, 3, 4.4, 20), m, 0, 2.8, 0); part(u, new THREE.CylinderGeometry(1.9, 2.7, 7.4, 20), m, 0, 8.7, 0); part(u, new THREE.CylinderGeometry(1.15, 1.9, 1.7, 18), IRON, 0, 13.2, 0); for (const [y, r] of [[2.2, 3], [5.1, 2.74], [8.2, 2.42], [11.4, 2.05]]) part(u, new THREE.CylinderGeometry(r + 0.1, r + 0.1, 0.3, 20), DARK, 0, y, 0); for (const x of [-1, 1]) for (const z of [-1, 1]) box(u, 0.4, 13.8, 0.4, IRON, x * 3, 6.7, z * 3, 1.4);
   for (const y of [5.6, 9.6, 13.4]) { box(u, 6.8, 0.14, 1.1, STEEL, 0, y, 3.1, 1.4); box(u, 6.8, 0.14, 1.1, STEEL, 0, y, -3.1, 1.4); for (const s of [-1, 1]) { box(u, 1.1, 0.14, 5.1, STEEL, s * 3.1, y, 0, 1.4); box(u, 0.06, 0.06, 7.2, YEL, s * 3.65, y + 1, 0); box(u, 7.2, 0.06, 0.06, YEL, 0, y + 1, s * 3.65); } } for (const s of [-1, 1]) { bar(u, m, [s * 0.7, 13.6, 0], [s * 1.5, 17.6, 0], 0.85); bar(u, m, [s * 1.5, 17.4, 0], [s * 5.4, 12.6, 0], 0.8); }
-  part(u, new THREE.CylinderGeometry(1.35, 1.35, 9, 18), surf(0x7d837f, 'plain'), 5.4, 6.4, 0); part(u, new THREE.ConeGeometry(1.35, 1.6, 18), IRON, 5.4, 11.6, 0); part(u, new THREE.CylinderGeometry(1.35, 0.4, 1.6, 18), IRON, 5.4, 1.4, 0); for (const a of [0.8, 2.36, 3.93, 5.5]) box(u, 0.2, 2.6, 0.2, IRON, 5.4 + Math.cos(a) * 1.15, 1.2, Math.sin(a) * 1.15); part(u, new THREE.BoxGeometry(1.3, 1.6, 0.2), surf(0xff7a2a, null, 2.2), 0, 1.9, 2.92); box(u, 1.9, 0.3, 1.6, CONC, 0, 0.85, 3.6, 1.5); g.userData.lights = [[0, 2.2, 4.6, '#ff8a3a', 11, 1.2]]; g.userData.smoke = [0.6, 18.4, 0, 1.3, 0.55]; return { g, r: 4.6 };
+  part(u, new THREE.CylinderGeometry(1.35, 1.35, 9, 18), surf(0x7d837f, 'plain'), 5.4, 6.4, 0); part(u, new THREE.ConeGeometry(1.35, 1.6, 18), IRON, 5.4, 11.6, 0); part(u, new THREE.CylinderGeometry(1.35, 0.4, 1.6, 18), IRON, 5.4, 1.4, 0); for (const a of [0.8, 2.36, 3.93, 5.5]) box(u, 0.2, 4.4, 0.2, IRON, 5.4 + Math.cos(a) * 1.15, 0.3, Math.sin(a) * 1.15); part(u, new THREE.BoxGeometry(1.3, 1.6, 0.2), surf(0xffffff, 'embers'), 0, 1.9, 2.92); box(u, 1.9, 0.3, 1.6, CONC, 0, 0.85, 3.6, 1.5); g.userData.lights = [[0, 2.2, 4.6, '#ff8a3a', 11, 1.2]]; g.userData.smoke = [0.6, 18.4, 0, 1.3, 0.55]; return { g, r: 4.6 };
 }
 /** Pipes and a covered gallery across the canal, and the barge that never left. */
 function pipebridge() {
@@ -75,8 +75,8 @@ export const YARD = {
   conveyor: { of: 'metal', make: conveyor, open: true, foot: 5.6, pad: [7, 1.6], label: 'Coal conveyor' },
   coal: { of: 'dirt', make: heap(COAL, 5), block: (r) => r, mesh: true, foot: 2.6, sink: 0.15, label: 'Coal heap' },
   slag: { of: 'dirt', make: heap(surf(0x8a8072, 'plain'), 5), block: (r) => r, mesh: true, foot: 2.6, sink: 0.15, label: 'Slag heap' },
-  coils: { of: 'metal', make: coils, box: true, align: true, foot: 1.7, label: 'Steel coils' },
-  billets: { of: 'metal', make: billets, box: true, align: true, foot: 2.4, label: 'Steel sections' },
+  coils: { of: 'metal', make: coils, box: true, align: true, foot: 1.7, pad: [2.1, 0.6], label: 'Steel coils' },
+  billets: { of: 'metal', make: billets, box: true, align: true, foot: 2.4, pad: [2.8, 0.9], label: 'Steel sections' },
   transformer: { of: 'metal', make: transformer, box: true, foot: 1.9, label: 'Transformer' },
   silos: { of: 'metal', make: silos, box: true, foot: 4.4, pad: [4.6, 1.5], label: 'Silos' },
   signalbox: { make: signalbox, open: true, foot: 4.6, pad: [2.7, 5.6], label: 'Signal box' },
