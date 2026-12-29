@@ -87,7 +87,7 @@ function pickMap(id) { curMap = id; store.set('tms_map', id); drawMaps(); }
 async function drawMaps() {
   for (const b of $('mapCards').children) {
     const on = b.dataset.map === curMap;
-    b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); b.classList.toggle('home', mapById(b.dataset.map).home === me());
+    b.classList.toggle('on', on); b.setAttribute('aria-pressed', on);
   }
   const m = mapById(curMap);
   $('mapName').textContent = m.name; $('mapDesc').textContent = m.note;
